@@ -18,19 +18,7 @@ let serverInstance = null;
 let adminToken = '';
 
 function createUniquePhotoDataUri(variant = 1) {
-  const base = Buffer.from(
-    variant === 1
-      ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
-      : variant === 2
-      ? 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-      : variant === 3
-      ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
-      : 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8/x+I/zMwMAPRAQAAqAMh1qH1tAAAAABJRU5ErkJggg==',
-    'base64'
-  );
-  const entropy = Buffer.from(`\n// salt_${Date.now()}_${Math.random()}_${variant}`);
-  const combined = Buffer.concat([base, entropy]);
-  return `data:image/png;base64,${combined.toString('base64')}`;
+  return testHelper.createUniquePhotoDataUri(variant);
 }
 
 function apiRequest(method, path, body = null, headers = {}) {

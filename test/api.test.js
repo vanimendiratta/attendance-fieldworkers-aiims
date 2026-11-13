@@ -16,14 +16,7 @@ const redcapClient      = require('../src/redcap/redcap_client');
 const authService       = require('../src/services/auth_service');
 
 function createUniquePngBuffer(seed = 1) {
-  const buf = Buffer.alloc(200);
-  buf[0] = 0x89; buf[1] = 0x50; buf[2] = 0x4e; buf[3] = 0x47;
-  buf[4] = 0x0d; buf[5] = 0x0a; buf[6] = 0x1a; buf[7] = 0x0a;
-  buf[8] = (seed >> 8) & 0xff; buf[9] = seed & 0xff;
-  for (let i = 10; i < 200; i++) {
-    buf[i] = (i * seed * 17) & 0xff;
-  }
-  return buf;
+  return testHelper.createUniquePngBuffer(seed);
 }
 
 function createFirstPngBuffer() {

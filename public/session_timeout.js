@@ -4,11 +4,14 @@
  * Enforces a strict 30-minute inactivity timeout across AIIMS CDER Attendance App and EMS.
  * Rules:
  *  - 30-minute inactivity tracking based on user interaction (mouse, keyboard, scroll, touch).
- *  - Cross-tab synchronization via localStorage events (active interaction in one tab resets timer in all tabs).
- *  - Logout / expiry in one tab immediately triggers logout / expiry in all other tabs.
- *  - Verifies session with server on tab focus and visibility change.
- *  - In-app non-blocking modal display on expiration (Zero native alert/confirm dialogs).
- *  - Zero emojis in public UI.
+ *  - Meaningful user activity resets the inactivity timer (sliding window).
+ *  - Cross-tab synchronization via localStorage events (interaction in one tab resets timer in all tabs).
+ *  - Distinguishes Manual Logout vs Automatic Session Expiration:
+ *      * Manual logout: Invalidate session immediately, clear state, show Login popup, NEVER show Session Expired.
+ *      * Automatic expiration: Exactly 30 minutes of inactivity, invalidate session, show Session Expired popup.
+ *  - Cross-tab logout immediately clears session and shows Login popup in all tabs (no expired popup).
+ *  - Authoritative backend verification with X-Background-Request so polls do not extend sessions.
+ *  - Single in-app modal instance (zero duplicates, zero emojis in public UI).
  */
 (function() {
   'use strict';
@@ -19,6 +22,7 @@
   const STORAGE_KEYS = {
     LAST_ACTIVE: 'attendance_session_last_active',
     LOGOUT_EVENT: 'attendance_session_logout_event',
+    EXPIRE_EVENT: 'attendance_session_expire_event',
     EXPIRED_MSG: 'attendance_session_expired_message'
   };
 
@@ -27,7 +31,8 @@
   let isExpiredState   = false;
   let currentConfig    = {
     appType: 'employee', // 'employee' | 'admin' | 'ems'
-    onExpired: null
+    onExpired: null,
+    onLogout: null
   };
 
   function getStoredSession() {
@@ -46,13 +51,21 @@
     localStorage.removeItem('apex_employer_admin_session');
     localStorage.removeItem('ems_token');
     localStorage.removeItem('ems_user');
+    localStorage.removeItem(STORAGE_KEYS.LAST_ACTIVE);
+  }
+
+  function removeExpiredModal() {
+    const existing = document.getElementById('cder-session-expired-modal');
+    if (existing) {
+      existing.remove();
+    }
   }
 
   function recordUserActivity() {
-    if (isExpiredState) return;
+    if (isExpiredState || !getStoredSession()) return;
     const now = Date.now();
-    if (now - lastReportedTime > THROTTLE_INTERVAL_MS) {
-      lastReportedTime = now;
+    lastReportedTime = now;
+    if (now - lastReportedTime > THROTTLE_INTERVAL_MS || !localStorage.getItem(STORAGE_KEYS.LAST_ACTIVE)) {
       try {
         localStorage.setItem(STORAGE_KEYS.LAST_ACTIVE, String(now));
       } catch (_) {}
@@ -129,6 +142,7 @@
 
     actionBtn.onclick = function() {
       overlay.remove();
+      isExpiredState = false;
       if (typeof currentConfig.onExpired === 'function') {
         currentConfig.onExpired();
       } else {
@@ -144,6 +158,9 @@
     document.body.appendChild(overlay);
   }
 
+  /**
+   * Automatic session expiration triggered after 30 minutes of inactivity.
+   */
   async function triggerSessionExpiration(reason = 'inactivity') {
     if (isExpiredState) return;
     isExpiredState = true;
@@ -151,24 +168,43 @@
     clearAllClientAuth();
 
     try {
-      localStorage.setItem(STORAGE_KEYS.LOGOUT_EVENT, String(Date.now()));
+      localStorage.setItem(STORAGE_KEYS.EXPIRE_EVENT, String(Date.now()));
     } catch (_) {}
 
     // Invalidate server session safely
     try {
-      const logoutUrl = currentConfig.appType === 'ems' ? '/api/auth/logout' : '/api/auth/logout';
+      const logoutUrl = '/api/auth/logout';
       fetch(logoutUrl, { method: 'POST', keepalive: true }).catch(function() {});
     } catch (_) {}
 
-    const msg = reason === 'logout'
-      ? 'You have logged out in another tab.'
-      : 'Your session expired due to inactivity. Please log in again.';
+    showInAppSessionExpiredModal('Your session expired due to inactivity. Please log in again.');
+  }
 
-    showInAppSessionExpiredModal(msg);
+  /**
+   * Manual logout triggered intentionally by user clicking Logout.
+   * Immediately clears auth state and displays login screen without showing Session Expired popup.
+   */
+  function handleManualLogout() {
+    isExpiredState = false;
+    clearAllClientAuth();
+    removeExpiredModal();
+
+    if (checkIntervalId) {
+      clearInterval(checkIntervalId);
+      checkIntervalId = null;
+    }
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.LOGOUT_EVENT, String(Date.now()));
+    } catch (_) {}
+
+    if (typeof currentConfig.onLogout === 'function') {
+      currentConfig.onLogout();
+    }
   }
 
   function checkInactivity() {
-    if (!getStoredSession()) return;
+    if (!getStoredSession() || isExpiredState) return;
     const lastActiveStr = localStorage.getItem(STORAGE_KEYS.LAST_ACTIVE);
     if (!lastActiveStr) return;
 
@@ -219,7 +255,21 @@
     try {
       const res = await fetch(statusUrl, { method: 'GET', headers: headers });
       if (res.status === 401) {
-        triggerSessionExpiration('inactivity');
+        const data = await res.json().catch(function() { return {}; });
+        if (data && data.code === 'SESSION_EXPIRED') {
+          triggerSessionExpiration('inactivity');
+        } else {
+          // SESSION_INVALID, UNAUTHENTICATED: show Login popup, NOT Session Expired
+          handleManualLogout();
+        }
+      } else if (res.ok) {
+        const data = await res.json().catch(function() { return {}; });
+        if (data && data.lastActivity) {
+          const srvLastAct = new Date(data.lastActivity).getTime();
+          if (!isNaN(srvLastAct) && srvLastAct > lastReportedTime) {
+            lastReportedTime = srvLastAct;
+          }
+        }
       }
     } catch (_) {
       // Network hiccup; checkInactivity handles hard client clock expiry
@@ -235,10 +285,16 @@
     // Cross-tab synchronization
     window.addEventListener('storage', function(e) {
       if (e.key === STORAGE_KEYS.LOGOUT_EVENT) {
-        triggerSessionExpiration('logout');
+        // User intentionally logged out in another tab: clear auth, show login, DO NOT show expired popup
+        handleManualLogout();
+      } else if (e.key === STORAGE_KEYS.EXPIRE_EVENT) {
+        // Session expired due to inactivity in another tab: show Session Expired modal
+        if (!isExpiredState) {
+          triggerSessionExpiration('inactivity');
+        }
       } else if (e.key === STORAGE_KEYS.LAST_ACTIVE) {
         const newTime = parseInt(e.newValue, 10);
-        if (!isNaN(newTime)) {
+        if (!isNaN(newTime) && newTime > lastReportedTime) {
           lastReportedTime = newTime;
         }
       }
@@ -265,14 +321,24 @@
       currentConfig = Object.assign(currentConfig, config || {});
       isExpiredState = false;
       const now = Date.now();
-      lastReportedTime = now;
-      if (!localStorage.getItem(STORAGE_KEYS.LAST_ACTIVE)) {
-        try {
-          localStorage.setItem(STORAGE_KEYS.LAST_ACTIVE, String(now));
-        } catch (_) {}
+
+      const storedActive = localStorage.getItem(STORAGE_KEYS.LAST_ACTIVE);
+      if (storedActive) {
+        const parsed = parseInt(storedActive, 10);
+        if (!isNaN(parsed) && (now - parsed < INACTIVITY_TIMEOUT_MS)) {
+          lastReportedTime = parsed;
+        } else {
+          lastReportedTime = now;
+          try { localStorage.setItem(STORAGE_KEYS.LAST_ACTIVE, String(now)); } catch (_) {}
+        }
+      } else {
+        lastReportedTime = now;
+        try { localStorage.setItem(STORAGE_KEYS.LAST_ACTIVE, String(now)); } catch (_) {}
       }
+
       setupEventListeners();
     },
+
     resetTimer: function() {
       const now = Date.now();
       lastReportedTime = now;
@@ -280,9 +346,25 @@
         localStorage.setItem(STORAGE_KEYS.LAST_ACTIVE, String(now));
       } catch (_) {}
     },
+
+    /**
+     * Dedicated manual logout handler.
+     */
+    handleManualLogout: handleManualLogout,
+
+    /**
+     * Backward-compatible expiration trigger.
+     * If reason is 'logout', routes to manual logout (no Session Expired popup).
+     */
     expireNow: function(reason) {
-      triggerSessionExpiration(reason || 'inactivity');
+      if (reason === 'logout') {
+        handleManualLogout();
+      } else {
+        triggerSessionExpiration('inactivity');
+      }
     },
-    showExpiredModal: showInAppSessionExpiredModal
+
+    showExpiredModal: showInAppSessionExpiredModal,
+    removeExpiredModal: removeExpiredModal
   };
 })();

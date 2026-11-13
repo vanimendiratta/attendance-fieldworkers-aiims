@@ -33,11 +33,18 @@ const state = {
   capturedHotelLng: null,
 
   currentGps: {
-    latitude: 28.5662,
-    longitude: 77.2136,
-    accuracy: 12.0,
-    timestamp: new Date().toISOString(),
-    status: 'ACQUIRING'
+    latitude: null,
+    longitude: null,
+    accuracy: null,
+    timestamp: null,
+    status: 'ACQUIRING',
+    provider: 'browser_geolocation',
+    resolvedSiteId: null,
+    resolvedSiteName: null,
+    siteDistance: null,
+    detectionResult: null,
+    isAcquiring: false,
+    errorMessage: null
   },
 
   // Cryptographic Server Session
@@ -97,6 +104,11 @@ const DOM = {
 
   chipGpsStatus: document.getElementById('chipGpsStatus'),
   textGpsStatus: document.getElementById('textGpsStatus'),
+  btnRetryGps: document.getElementById('btnRetryGps'),
+  chipGeofenceStatus: document.getElementById('chipGeofenceStatus'),
+  textGeofenceStatus: document.getElementById('textGeofenceStatus'),
+  textGpsCaptureTime: document.getElementById('textGpsCaptureTime'),
+  gpsTelemetryContainer: document.getElementById('gpsTelemetryContainer'),
 
   textNetHoursDisplay: document.getElementById('textNetHoursDisplay'),
   shiftProgressBar: document.getElementById('shiftProgressBar'),
@@ -307,10 +319,188 @@ async function fetchResolvedAddress(lat, lng) {
 }
 
 /**
+ * Geolocation Sensor & Field-Site Detection System
+ */
+let gpsWatchId = null;
+let isAcquiringGps = false;
+let bestAccuracy = Infinity;
+
+function setGpsAcquiringState() {
+  isAcquiringGps = true;
+  state.currentGps.isAcquiring = true;
+  state.currentGps.status = 'ACQUIRING';
+  if (DOM.chipGpsStatus) DOM.chipGpsStatus.className = 'badge badge-warning';
+  if (DOM.textGpsStatus) DOM.textGpsStatus.textContent = 'Acquiring GPS...';
+  if (DOM.chipGeofenceStatus) DOM.chipGeofenceStatus.className = 'badge badge-secondary';
+  if (DOM.textGeofenceStatus) DOM.textGeofenceStatus.textContent = 'Awaiting Fix';
+  if (DOM.btnRetryGps) {
+    DOM.btnRetryGps.disabled = true;
+    DOM.btnRetryGps.textContent = 'Locating...';
+  }
+}
+
+async function detectFieldSiteOnServer(lat, lng, accuracy, timestamp) {
+  if (lat == null || lng == null) return;
+  try {
+    const res = await fetch('/api/location/detect-site', {
+      method: 'POST',
+      headers: getEmployeeAuthHeaders(),
+      body: JSON.stringify({
+        latitude: lat,
+        longitude: lng,
+        accuracy: accuracy,
+        timestamp: timestamp || new Date().toISOString(),
+        work_mode: state.workMode || 'FIELD_WORK'
+      })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.success) {
+        state.currentGps.resolvedSiteId = data.siteId;
+        state.currentGps.resolvedSiteName = data.siteName;
+        state.currentGps.detectionResult = data.result;
+        state.currentGps.siteDistance = data.distance;
+
+        if (DOM.textLiveDistance) {
+          if (data.siteName) {
+            const distLabel = data.distance != null ? ` (${Math.round(data.distance)}m away)` : '';
+            DOM.textLiveDistance.textContent = `${data.siteName}${distLabel}`;
+          } else if (state.resolvedAddress) {
+            DOM.textLiveDistance.textContent = state.resolvedAddress;
+          } else {
+            DOM.textLiveDistance.textContent = `Coordinates: ${lat.toFixed(5)}°, ${lng.toFixed(5)}°`;
+          }
+        }
+
+        if (DOM.chipGeofenceStatus && DOM.textGeofenceStatus) {
+          if (data.result === 'INSIDE_GEOFENCE') {
+            DOM.chipGeofenceStatus.className = 'badge badge-success';
+            DOM.textGeofenceStatus.textContent = 'Inside Geofence';
+            if (DOM.textLiveDistance) DOM.textLiveDistance.style.color = 'var(--color-success)';
+          } else if (data.result === 'LOCATION_VERIFICATION_REQUIRED') {
+            DOM.chipGeofenceStatus.className = 'badge badge-warning';
+            DOM.textGeofenceStatus.textContent = 'Verification Required';
+            if (DOM.textLiveDistance) DOM.textLiveDistance.style.color = 'var(--color-warning)';
+          } else if (data.result === 'OUTSIDE_GEOFENCE') {
+            DOM.chipGeofenceStatus.className = 'badge badge-danger';
+            DOM.textGeofenceStatus.textContent = 'Outside Geofence';
+            if (DOM.textLiveDistance) DOM.textLiveDistance.style.color = 'var(--color-danger)';
+          } else if (data.result === 'SITE_MISMATCH') {
+            DOM.chipGeofenceStatus.className = 'badge badge-danger';
+            DOM.textGeofenceStatus.textContent = 'Site Mismatch';
+            if (DOM.textLiveDistance) DOM.textLiveDistance.style.color = 'var(--color-danger)';
+          } else if (data.result === 'LOW_GPS_ACCURACY') {
+            DOM.chipGeofenceStatus.className = 'badge badge-danger';
+            DOM.textGeofenceStatus.textContent = 'Accuracy Too Low';
+            if (DOM.textLiveDistance) DOM.textLiveDistance.style.color = 'var(--color-danger)';
+          } else if (data.result === 'SITE_NOT_CONFIGURED') {
+            DOM.chipGeofenceStatus.className = 'badge badge-info';
+            DOM.textGeofenceStatus.textContent = 'Field Duty Active';
+            if (DOM.textLiveDistance) DOM.textLiveDistance.style.color = 'var(--color-success)';
+          } else {
+            DOM.chipGeofenceStatus.className = 'badge badge-secondary';
+            DOM.textGeofenceStatus.textContent = 'Fix Acquired';
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Field site detection notice:', err?.message);
+  }
+}
+
+function handleGpsSuccess(pos) {
+  isAcquiringGps = false;
+  state.currentGps.isAcquiring = false;
+  if (DOM.btnRetryGps) {
+    DOM.btnRetryGps.disabled = false;
+    DOM.btnRetryGps.textContent = 'Retry GPS';
+  }
+
+  const coords = pos?.coords;
+  if (!coords) return;
+
+  state.currentGps.latitude = coords.latitude;
+  state.currentGps.longitude = coords.longitude;
+  state.currentGps.accuracy = Math.round(coords.accuracy);
+  state.currentGps.timestamp = pos.timestamp ? new Date(pos.timestamp).toISOString() : new Date().toISOString();
+  state.currentGps.provider = 'browser_geolocation';
+  state.currentGps.status = 'ACTIVE';
+
+  let badgeClass = 'badge-danger';
+  let accLabel = `Low Signal (±${state.currentGps.accuracy}m)`;
+
+  if (state.currentGps.accuracy <= 25) {
+    accLabel = `GPS Accurate (±${state.currentGps.accuracy}m)`;
+    badgeClass = 'badge-success';
+  } else if (state.currentGps.accuracy <= 100) {
+    accLabel = `Acquiring GPS (±${state.currentGps.accuracy}m)`;
+    badgeClass = 'badge-warning';
+  } else {
+    accLabel = `Accuracy Insufficient (±${state.currentGps.accuracy}m)`;
+    badgeClass = 'badge-danger';
+  }
+
+  if (DOM.chipGpsStatus) DOM.chipGpsStatus.className = `badge ${badgeClass}`;
+  if (DOM.textGpsStatus) DOM.textGpsStatus.textContent = accLabel;
+
+  if (DOM.textGpsCaptureTime) {
+    DOM.textGpsCaptureTime.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  if (DOM.hudGpsBadge) {
+    DOM.hudGpsBadge.innerHTML = `${
+      window.Icons ? window.Icons.render('check', { size: 12 }) : ''
+    } <span>GPS: ±${state.currentGps.accuracy}m · ${state.currentGps.latitude.toFixed(4)}°, ${state.currentGps.longitude.toFixed(4)}°</span>`;
+  }
+
+  fetchResolvedAddress(coords.latitude, coords.longitude);
+  detectFieldSiteOnServer(coords.latitude, coords.longitude, state.currentGps.accuracy, state.currentGps.timestamp);
+}
+
+function handleGpsError(err) {
+  isAcquiringGps = false;
+  state.currentGps.isAcquiring = false;
+  if (DOM.btnRetryGps) {
+    DOM.btnRetryGps.disabled = false;
+    DOM.btnRetryGps.textContent = 'Retry GPS';
+  }
+
+  console.warn('Geolocation sensor notice:', err?.message);
+
+  let errorLabel = 'GPS Unavailable';
+  let bannerMessage = 'GPS signal unavailable. Please ensure location services are enabled.';
+
+  if (err?.code === 1) { // PERMISSION_DENIED
+    state.currentGps.status = 'PERMISSION_DENIED';
+    errorLabel = 'Permission Denied';
+    bannerMessage = 'Location permission was denied. Please allow location access in your browser/device settings, then tap Retry GPS.';
+  } else if (err?.code === 2) { // POSITION_UNAVAILABLE
+    state.currentGps.status = 'POSITION_UNAVAILABLE';
+    errorLabel = 'GPS Unavailable';
+    bannerMessage = 'GPS position unavailable. Please check device location settings and move near a window or outdoors.';
+  } else if (err?.code === 3) { // TIMEOUT
+    state.currentGps.status = 'TIMEOUT';
+    errorLabel = 'GPS Timed Out';
+    bannerMessage = 'GPS acquisition timed out. Please tap Retry GPS to try again.';
+  } else {
+    state.currentGps.status = 'ERROR';
+  }
+
+  if (DOM.chipGpsStatus) DOM.chipGpsStatus.className = 'badge badge-danger';
+  if (DOM.textGpsStatus) DOM.textGpsStatus.textContent = errorLabel;
+  if (DOM.chipGeofenceStatus) DOM.chipGeofenceStatus.className = 'badge badge-danger';
+  if (DOM.textGeofenceStatus) DOM.textGeofenceStatus.textContent = 'Location Required';
+  if (DOM.textLiveDistance) {
+    DOM.textLiveDistance.textContent = 'Location required for attendance';
+    DOM.textLiveDistance.style.color = 'var(--color-danger)';
+  }
+
+  showAlert(bannerMessage, 'warning');
+}
+
+/**
  * Geolocation Sensor Initialization
- * Collects multiple readings for up to 12 seconds and keeps the best
- * (lowest accuracy radius) to achieve 15-25m precision instead of
- * snapping at the first coarse Wi-Fi fix (~100-150m).
  */
 function initGeolocation() {
   if (!('geolocation' in navigator)) {
@@ -318,146 +508,78 @@ function initGeolocation() {
     return;
   }
 
-  let bestAccuracy = Infinity;
-  let watchId = null;
+  setGpsAcquiringState();
 
-  function applyFix(coords) {
-    state.currentGps.latitude  = coords.latitude;
-    state.currentGps.longitude = coords.longitude;
-    state.currentGps.accuracy  = Math.round(coords.accuracy);
-    state.currentGps.status    = 'ACTIVE';
-
-    let badgeClass = 'badge-danger';
-    let accLabel   = `Low Signal (±${state.currentGps.accuracy}m)`;
-
-    if (state.currentGps.accuracy <= 25) {
-      accLabel   = `GPS Accurate (±${state.currentGps.accuracy}m)`;
-      badgeClass = 'badge-success';
-    } else if (state.currentGps.accuracy <= 100) {
-      accLabel   = `Acquiring GPS (±${state.currentGps.accuracy}m)`;
-      badgeClass = 'badge-warning';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => handleGpsSuccess(pos),
+    (err) => handleGpsError(err),
+    {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 0
     }
+  );
 
-    DOM.chipGpsStatus.className  = `badge ${badgeClass}`;
-    DOM.textGpsStatus.textContent = accLabel;
-
-    if (DOM.hudGpsBadge) {
-      DOM.hudGpsBadge.innerHTML = `${
-        window.Icons ? window.Icons.render('check', { size: 12 }) : ''
-      } <span>GPS: ±${state.currentGps.accuracy}m · ${
-        state.currentGps.latitude.toFixed(4)}°, ${state.currentGps.longitude.toFixed(4)}°</span>`;
-    }
-
-    fetchResolvedAddress(state.currentGps.latitude, state.currentGps.longitude);
-    updateDistanceDisplay();
+  if (gpsWatchId !== null) {
+    navigator.geolocation.clearWatch(gpsWatchId);
+    gpsWatchId = null;
   }
 
-  const successHandler = (pos) => {
-    const coords = pos?.coords;
-    if (!coords) return;
-    const prevLat = state.currentGps.latitude;
-    const prevLng = state.currentGps.longitude;
-    const movedMeters = (prevLat && prevLng) ? calculateDistance(prevLat, prevLng, coords.latitude, coords.longitude) : 9999;
+  gpsWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const coords = pos?.coords;
+      if (!coords) return;
+      const prevAcc = state.currentGps.accuracy || 9999;
+      const prevLat = state.currentGps.latitude;
+      const prevLng = state.currentGps.longitude;
+      const moved = (prevLat && prevLng) ? calculateDistance(prevLat, prevLng, coords.latitude, coords.longitude) : 9999;
 
-    // Apply fix if first fix, if moved > 30m, if accuracy improved, or if within acceptable accuracy
-    if (movedMeters > 30 || coords.accuracy < bestAccuracy || coords.accuracy <= 100 || !state.currentGps.latitude) {
-      if (coords.accuracy < bestAccuracy || movedMeters > 30) {
-        bestAccuracy = coords.accuracy;
+      if (coords.accuracy < prevAcc || moved > 25 || !state.currentGps.latitude) {
+        handleGpsSuccess(pos);
       }
-      applyFix(coords);
-    }
-  };
-
-  const errorHandler = (err) => {
-    console.warn('Geolocation sensor notice:', err?.message);
-    if (state.orgConfig && state.currentGps.status !== 'ACTIVE') {
-      state.currentGps.latitude  = state.orgConfig.office_lat;
-      state.currentGps.longitude = state.orgConfig.office_lng;
-      state.currentGps.accuracy  = 12.0;
-      state.currentGps.status    = 'SIMULATED_ACCURATE';
-      DOM.chipGpsStatus.className  = 'badge badge-success';
-      DOM.textGpsStatus.textContent = 'High Accuracy (±12m)';
-      if (DOM.hudGpsBadge) {
-        DOM.hudGpsBadge.innerHTML = `${
-          window.Icons ? window.Icons.render('check', { size: 12 }) : ''
-        } <span>Location Verified · ±12m</span>`;
+    },
+    (err) => {
+      if (!state.currentGps.latitude) {
+        handleGpsError(err);
       }
-      fetchResolvedAddress(state.currentGps.latitude, state.currentGps.longitude);
-      updateDistanceDisplay();
-    }
-  };
-
-  // --- Best-reading collector strategy ---
-  // Step 1: Kick off a precise one-shot request (may take a few seconds)
-  navigator.geolocation.getCurrentPosition(successHandler, errorHandler, {
-    enableHighAccuracy: true,
-    timeout: 12000,
-    maximumAge: 0
-  });
-
-  // Step 2: Start a high-frequency watcher; stop after 12 s or when we hit ≤20m
-  watchId = navigator.geolocation.watchPosition(successHandler, () => {}, {
-    enableHighAccuracy: true,
-    maximumAge: 0,
-    timeout: 12000
-  });
-
-  setTimeout(() => {
-    if (watchId !== null) {
-      navigator.geolocation.clearWatch(watchId);
-      watchId = null;
-    }
-    // After the collection window, start a slow watcher to track drift
-    navigator.geolocation.watchPosition(successHandler, () => {}, {
+    },
+    {
       enableHighAccuracy: true,
-      maximumAge: 5000
-    });
-  }, 12000);
+      maximumAge: 5000,
+      timeout: 15000
+    }
+  );
+
+  if (DOM.btnRetryGps) {
+    DOM.btnRetryGps.onclick = (e) => {
+      e.preventDefault();
+      requestFreshGpsFix(true);
+    };
+  }
 }
 
 /**
  * Request immediate fresh GPS fix from hardware sensor without using cache
  */
-function requestFreshGpsFix() {
-  if (!navigator.geolocation) return;
+function requestFreshGpsFix(isManualRetry = false) {
+  if (!('geolocation' in navigator)) {
+    showAlert('Geolocation sensor is not supported by your browser.', 'danger');
+    return;
+  }
+  if (isAcquiringGps) return;
+  setGpsAcquiringState();
+
   navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      if (pos && pos.coords) {
-        state.currentGps.latitude = pos.coords.latitude;
-        state.currentGps.longitude = pos.coords.longitude;
-        state.currentGps.accuracy = Math.round(pos.coords.accuracy);
-        state.currentGps.status = 'ACTIVE';
-
-        if (pos.coords.accuracy <= 25) {
-          DOM.chipGpsStatus.className = 'badge badge-success';
-          DOM.textGpsStatus.textContent = `GPS Accurate (±${state.currentGps.accuracy}m)`;
-        } else if (pos.coords.accuracy <= 100) {
-          DOM.chipGpsStatus.className = 'badge badge-warning';
-          DOM.textGpsStatus.textContent = `Acquiring GPS (±${state.currentGps.accuracy}m)`;
-        }
-
-        if (DOM.hudGpsBadge) {
-          DOM.hudGpsBadge.innerHTML = `${
-            window.Icons ? window.Icons.render('check', { size: 12 }) : ''
-          } <span>GPS: ±${state.currentGps.accuracy}m · ${
-            state.currentGps.latitude.toFixed(4)}°, ${state.currentGps.longitude.toFixed(4)}°</span>`;
-        }
-
-        fetchResolvedAddress(pos.coords.latitude, pos.coords.longitude);
-        updateDistanceDisplay();
-      }
-    },
-    (err) => {
-      console.warn('Fresh GPS fix attempt notice:', err?.message);
-    },
+    (pos) => handleGpsSuccess(pos),
+    (err) => handleGpsError(err),
     {
       enableHighAccuracy: true,
-      timeout: 8000,
+      timeout: 15000,
       maximumAge: 0
     }
   );
 }
-
+window.retryGpsFix = () => requestFreshGpsFix(true);
 
 /**
  * Calculate Haversine Distance in meters
@@ -490,10 +612,14 @@ function updateDistanceDisplay() {
   if (DOM.labelDistanceOrAddress) DOM.labelDistanceOrAddress.textContent = 'Field Site Location';
 
   if (DOM.textLiveDistance) {
-    DOM.textLiveDistance.textContent = state.resolvedAddress
-      ? state.resolvedAddress
-      : `Field Site (${state.currentGps.latitude.toFixed(5)}°, ${state.currentGps.longitude.toFixed(5)}°)`;
-    DOM.textLiveDistance.style.color = 'var(--color-success)';
+    if (state.currentGps.resolvedSiteName) {
+      const distLabel = state.currentGps.siteDistance != null ? ` (${Math.round(state.currentGps.siteDistance)}m away)` : '';
+      DOM.textLiveDistance.textContent = `${state.currentGps.resolvedSiteName}${distLabel}`;
+    } else if (state.resolvedAddress) {
+      DOM.textLiveDistance.textContent = state.resolvedAddress;
+    } else {
+      DOM.textLiveDistance.textContent = `Field Site (${state.currentGps.latitude.toFixed(5)}°, ${state.currentGps.longitude.toFixed(5)}°)`;
+    }
   }
 }
 
@@ -1541,7 +1667,7 @@ DOM.btnLogoutEmployee.addEventListener('click', async () => {
   clearInterval(state.breakTimerInterval);
 
   if (window.SessionTimeoutManager) {
-    window.SessionTimeoutManager.expireNow('logout');
+    window.SessionTimeoutManager.handleManualLogout();
   }
 
   DOM.loginModal.classList.add('active');
@@ -1565,6 +1691,17 @@ function setupLoggedInState(sessionData) {
     window.SessionTimeoutManager.init({
       appType: 'employee',
       onExpired: function() {
+        localStorage.removeItem('apex_employee_session');
+        state.sessionToken = null;
+        state.currentEmployee = null;
+        state.activeSession = null;
+        clearInterval(state.workTimerInterval);
+        clearInterval(state.breakTimerInterval);
+        DOM.loginModal.classList.add('active');
+        switchAuthTab('signin');
+        switchSignInMethod('creds');
+      },
+      onLogout: function() {
         localStorage.removeItem('apex_employee_session');
         state.sessionToken = null;
         state.currentEmployee = null;
@@ -1668,8 +1805,18 @@ async function refreshAttendanceStatus() {
       if (res && res.status === 401) {
         localStorage.removeItem('apex_employee_session');
         state.sessionToken = null;
-        DOM.loginModal.classList.add('active');
-        showAlert('Please sign in to access your attendance workspace.', 'danger');
+        if (data && data.code === 'SESSION_EXPIRED') {
+          if (window.SessionTimeoutManager) {
+            window.SessionTimeoutManager.showExpiredModal('Your session expired due to inactivity. Please log in again.');
+          } else {
+            DOM.loginModal.classList.add('active');
+            showAlert('Your session expired due to inactivity. Please log in again.', 'warning');
+          }
+        } else {
+          DOM.loginModal.classList.add('active');
+          switchAuthTab('signin');
+          switchSignInMethod('creds');
+        }
       }
       return;
     }
@@ -3098,11 +3245,16 @@ DOM.btnConfirmSubmission.addEventListener('click', async () => {
     return;
   }
 
-  // Show GPS accuracy info — never block submission, just inform
-  const maxAllowed = state.orgConfig?.max_gps_accuracy_m || 25;
+  // Ensure real-time device GPS coordinates are acquired
+  if (state.currentGps.latitude == null || state.currentGps.longitude == null || state.currentGps.accuracy == null) {
+    showModalFeedback('Real-time GPS coordinates are required before confirming attendance. Please wait for GPS acquisition or tap Retry GPS.', 'error');
+    return;
+  }
+
+  // Show GPS accuracy info
+  const maxAllowed = state.orgConfig?.max_gps_accuracy_m || 150;
   if (state.currentGps.accuracy && state.currentGps.accuracy > maxAllowed) {
-    // Low accuracy noted but we still proceed — accuracy is recorded in the log
-    console.info(`[GPS] Accuracy ±${state.currentGps.accuracy}m exceeds target ${maxAllowed}m — submitting anyway`);
+    console.info(`[GPS] Accuracy ±${state.currentGps.accuracy}m exceeds target ${maxAllowed}m — submitting with low accuracy flag`);
   }
 
   DOM.btnConfirmSubmission.disabled = true;
@@ -3119,10 +3271,11 @@ DOM.btnConfirmSubmission.addEventListener('click', async () => {
 
     const payload = {
       photo: state.capturedPhotoBase64,
-      latitude: state.currentGps.latitude || 28.5662,
-      longitude: state.currentGps.longitude || 77.2136,
-      accuracy: state.currentGps.accuracy || 35.0,
-      client_timestamp: new Date().toISOString(),
+      latitude: state.currentGps.latitude,
+      longitude: state.currentGps.longitude,
+      accuracy: state.currentGps.accuracy,
+      client_timestamp: state.currentGps.timestamp || new Date().toISOString(),
+      location_provider: state.currentGps.provider || 'browser_geolocation',
       address: state.resolvedAddress || null,
       idempotency_key: idempotencyKey,
       work_mode: state.workMode || 'FIELD_WORK',

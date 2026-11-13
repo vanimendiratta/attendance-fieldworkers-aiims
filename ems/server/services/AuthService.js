@@ -19,13 +19,20 @@ class AuthService {
   }
 
   /**
-   * Validate a server-side session with 30-minute inactivity check.
+   * Detailed verification of EMS session state returning explicit error codes:
+   *  - VALID: Session active and within 30-min inactivity window
+   *  - SESSION_EXPIRED: Inactivity timeout (>= 30 mins) or absolute expiry reached
+   *  - SESSION_INVALID: Token missing, unknown, or revoked via manual logout
    */
-  static validateSession(sessionId, options = {}) {
-    if (!sessionId || typeof sessionId !== 'string') return null;
+  static verifySessionState(sessionId, options = {}) {
+    if (!sessionId || typeof sessionId !== 'string') {
+      return { session: null, code: 'SESSION_INVALID' };
+    }
     try {
-      const session = db.prepare('SELECT * FROM user_sessions WHERE id = ? AND is_revoked = 0').get(sessionId);
-      if (!session) return null;
+      const session = db.prepare('SELECT * FROM user_sessions WHERE id = ?').get(sessionId);
+      if (!session) {
+        return { session: null, code: 'SESSION_INVALID' };
+      }
 
       const now = options.currentTime ? new Date(options.currentTime) : new Date();
       const touch = options.touch !== false;
@@ -35,10 +42,24 @@ class AuthService {
       const nowTime           = now.getTime();
       const elapsed           = nowTime - lastActivityTime;
 
-      // Fail closed: Inactivity timeout reached (>= 30 mins) or absolute expiry reached
+      // If already revoked:
+      if (session.is_revoked === 1) {
+        if (session.revocation_reason === 'INACTIVITY') {
+          return { session: null, code: 'SESSION_EXPIRED' };
+        }
+        if (session.revocation_reason === 'LOGOUT') {
+          return { session: null, code: 'SESSION_INVALID' };
+        }
+        if (elapsed >= INACTIVITY_TIMEOUT_MS || nowTime >= expiresAtTime) {
+          return { session: null, code: 'SESSION_EXPIRED' };
+        }
+        return { session: null, code: 'SESSION_INVALID' };
+      }
+
+      // Inactivity timeout reached (>= 30 mins) or absolute expiry reached
       if (elapsed >= INACTIVITY_TIMEOUT_MS || nowTime >= expiresAtTime) {
-        db.prepare('UPDATE user_sessions SET is_revoked = 1 WHERE id = ?').run(sessionId);
-        return null;
+        this.revokeSession(sessionId, 'INACTIVITY');
+        return { session: null, code: 'SESSION_EXPIRED' };
       }
 
       if (touch) {
@@ -50,21 +71,37 @@ class AuthService {
         session.expires_at       = isoExp;
       }
 
-      return session;
+      return { session, code: 'VALID' };
     } catch (err) {
       console.error('[EMS_AUTH] Session validation database error (failing closed):', err.message);
-      return null;
+      return { session: null, code: 'SESSION_ERROR' };
     }
   }
 
   /**
-   * Revoke a server-side session.
+   * Validate a server-side session with 30-minute inactivity check.
    */
-  static revokeSession(sessionId) {
+  static validateSession(sessionId, options = {}) {
+    const res = this.verifySessionState(sessionId, options);
+    return res.session;
+  }
+
+  /**
+   * Revoke a server-side session.
+   * @param {string} sessionId
+   * @param {string} [reason='LOGOUT']
+   */
+  static revokeSession(sessionId, reason = 'LOGOUT') {
     if (!sessionId) return false;
     try {
-      const res = db.prepare('UPDATE user_sessions SET is_revoked = 1 WHERE id = ?').run(sessionId);
-      return res.changes > 0;
+      try {
+        const res = db.prepare('UPDATE user_sessions SET is_revoked = 1, revocation_reason = ? WHERE id = ?').run(reason, sessionId);
+        if (res.changes > 0) return true;
+      } catch (_) {
+        const res = db.prepare('UPDATE user_sessions SET is_revoked = 1 WHERE id = ?').run(sessionId);
+        return res.changes > 0;
+      }
+      return false;
     } catch (_) {
       return false;
     }

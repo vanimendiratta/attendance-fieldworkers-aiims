@@ -42,6 +42,14 @@ function extractToken(req) {
     if (match) return decodeURIComponent(match[1].trim());
   }
 
+  // 4. Query parameter: token=<token> or session_token=<token> (useful for media/photo requests)
+  if (req.query && (req.query.token || req.query.session_token)) {
+    const qToken = req.query.token || req.query.session_token;
+    if (typeof qToken === 'string' && qToken.trim()) {
+      return qToken.trim();
+    }
+  }
+
   return null;
 }
 
@@ -73,23 +81,29 @@ async function requireAuthenticatedEmployee(req, res, next) {
       return res.status(401).json({
         success: false,
         error: 'Authentication required. Please sign in with your employee credentials.',
-        code: 'AUTH_REQUIRED'
+        code: 'UNAUTHENTICATED'
       });
     }
 
-    const session = await sessionService.getSession(token, getSessionOptions(req));
-    if (!session) {
+    const verification = await sessionService.verifySessionState(token, getSessionOptions(req));
+    if (!verification.session) {
+      const code = verification.code === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : 'SESSION_INVALID';
+      const msg = code === 'SESSION_EXPIRED'
+        ? 'Session expired due to inactivity. Please sign in again.'
+        : 'Session is invalid or has been logged out. Please sign in again.';
       return res.status(401).json({
         success: false,
-        error: 'Session expired due to inactivity or invalid. Please sign in again.',
-        code: 'SESSION_EXPIRED'
+        error: msg,
+        code
       });
     }
 
+    const session = verification.session;
     if (session.session_type !== 'employee') {
       return res.status(403).json({
         success: false,
-        error: 'Forbidden: Employee credentials required for this operation.'
+        error: 'Forbidden: Employee credentials required for this operation.',
+        code: 'FORBIDDEN'
       });
     }
 
@@ -144,23 +158,29 @@ async function requireAuthenticatedAdmin(req, res, next) {
       return res.status(401).json({
         success: false,
         error: 'Administrator authentication required. Please sign in to the operations portal.',
-        code: 'AUTH_REQUIRED'
+        code: 'UNAUTHENTICATED'
       });
     }
 
-    const session = await sessionService.getSession(token, getSessionOptions(req));
-    if (!session) {
+    const verification = await sessionService.verifySessionState(token, getSessionOptions(req));
+    if (!verification.session) {
+      const code = verification.code === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : 'SESSION_INVALID';
+      const msg = code === 'SESSION_EXPIRED'
+        ? 'Admin session expired due to inactivity. Please sign in again.'
+        : 'Admin session is invalid or has been logged out. Please sign in again.';
       return res.status(401).json({
         success: false,
-        error: 'Admin session expired due to inactivity or invalid. Please sign in again.',
-        code: 'SESSION_EXPIRED'
+        error: msg,
+        code
       });
     }
 
+    const session = verification.session;
     if (session.session_type !== 'admin') {
       return res.status(403).json({
         success: false,
-        error: 'Forbidden: Employer administrator privileges required.'
+        error: 'Forbidden: Employer administrator privileges required.',
+        code: 'FORBIDDEN'
       });
     }
 
@@ -209,19 +229,24 @@ async function requireAuthenticatedUser(req, res, next) {
       return res.status(401).json({
         success: false,
         error: 'Authentication required.',
-        code: 'AUTH_REQUIRED'
+        code: 'UNAUTHENTICATED'
       });
     }
 
-    const session = await sessionService.getSession(token, getSessionOptions(req));
-    if (!session) {
+    const verification = await sessionService.verifySessionState(token, getSessionOptions(req));
+    if (!verification.session) {
+      const code = verification.code === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : 'SESSION_INVALID';
+      const msg = code === 'SESSION_EXPIRED'
+        ? 'Session expired due to inactivity. Please sign in again.'
+        : 'Session is invalid or has been logged out. Please sign in again.';
       return res.status(401).json({
         success: false,
-        error: 'Session expired due to inactivity or invalid. Please sign in again.',
-        code: 'SESSION_EXPIRED'
+        error: msg,
+        code
       });
     }
 
+    const session = verification.session;
     if (session.session_type === 'employee') {
       const empResult = await query(
         'SELECT * FROM employees WHERE id = $1 AND employer_id = $2 AND is_active = 1',

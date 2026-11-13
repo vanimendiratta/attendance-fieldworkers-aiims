@@ -31,4 +31,8 @@ db.pragma('foreign_keys = ON');
 db.pragma('synchronous = NORMAL');
 db.pragma('busy_timeout = 5000');
 
+try {
+  db.exec('ALTER TABLE user_sessions ADD COLUMN revocation_reason TEXT DEFAULT NULL');
+} catch (_) {}
+
 module.exports = db;

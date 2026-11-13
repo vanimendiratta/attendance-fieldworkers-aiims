@@ -374,7 +374,7 @@ class GeofenceService {
       throw new Error('Radius must be between 1 and 50,000 meters.');
     }
 
-    const validTypes = ['WORKPLACE', 'HOTEL'];
+    const validTypes = ['WORKPLACE', 'HOTEL', 'FIELD_SITE'];
     const type = validTypes.includes(String(geofenceType).toUpperCase())
       ? String(geofenceType).toUpperCase()
       : 'WORKPLACE';

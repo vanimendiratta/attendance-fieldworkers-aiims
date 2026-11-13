@@ -31,7 +31,7 @@ async function requireAuth(req, res, next) {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : (authHeader || req.cookies?.token || req.cookies?.attendance_session);
 
   if (!token) {
-    return res.status(401).json({ error: 'Unauthorized: Authentication token is required.', code: 'AUTH_REQUIRED' });
+    return res.status(401).json({ error: 'Unauthorized: Authentication token is required.', code: 'UNAUTHENTICATED' });
   }
 
   const isBackground = req.headers['x-background-request'] === 'true' || req.headers['x-session-touch'] === 'false';
@@ -39,18 +39,25 @@ async function requireAuth(req, res, next) {
     ? req.headers['x-test-current-time']
     : null;
 
+  let parentSessionFailureCode = null;
+
   // 1. Try native EMS JWT
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     if (!decoded || !decoded.sessionId) {
-      return res.status(401).json({ error: 'Unauthorized: Invalid session token format.', code: 'SESSION_EXPIRED' });
+      return res.status(401).json({ error: 'Unauthorized: Invalid session token format.', code: 'SESSION_INVALID' });
     }
 
-    const session = AuthService.validateSession(decoded.sessionId, { touch: !isBackground, currentTime });
-    if (!session) {
-      return res.status(401).json({ error: 'Unauthorized: Session expired due to inactivity. Please log in again.', code: 'SESSION_EXPIRED' });
+    const verification = AuthService.verifySessionState(decoded.sessionId, { touch: !isBackground, currentTime });
+    if (!verification.session) {
+      const code = verification.code === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : 'SESSION_INVALID';
+      return res.status(401).json({
+        error: code === 'SESSION_EXPIRED' ? 'Unauthorized: Session expired due to inactivity. Please log in again.' : 'Unauthorized: Session is invalid or has been revoked.',
+        code
+      });
     }
 
+    const session = verification.session;
     const user = db.prepare('SELECT id, employee_id, email, role, must_change_password, is_active FROM users WHERE id = ?').get(decoded.id);
     if (user && user.is_active === 1) {
       req.user = user;
@@ -68,8 +75,11 @@ async function requireAuth(req, res, next) {
   // 2. Try parent attendance session via sessionService (PostgreSQL / async)
   if (sessionService) {
     try {
-      const session = await sessionService.getSession(token, { touch: !isBackground, currentTime });
-      if (session) {
+      const verification = await sessionService.verifySessionState(token, { touch: !isBackground, currentTime });
+      const session = verification.session;
+      if (!session) {
+        parentSessionFailureCode = verification.code;
+      } else {
         if (session.session_type === 'admin') {
           let adminUser = db.prepare("SELECT * FROM users WHERE role = 'ADMIN'").get();
           if (!adminUser) {
@@ -177,7 +187,11 @@ async function requireAuth(req, res, next) {
     }
   } catch (_) {}
 
-  return res.status(401).json({ error: 'Unauthorized: Invalid or expired token.', code: 'SESSION_EXPIRED' });
+  if (parentSessionFailureCode === 'SESSION_EXPIRED') {
+    return res.status(401).json({ error: 'Unauthorized: Session expired due to inactivity. Please log in again.', code: 'SESSION_EXPIRED' });
+  }
+
+  return res.status(401).json({ error: 'Unauthorized: Invalid or revoked session token.', code: 'SESSION_INVALID' });
 }
 
 function reconcileOrSyncEmployee(parentEmp) {

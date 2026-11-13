@@ -147,9 +147,43 @@ try {
  * @param {boolean} [options.touch=true] - Whether to update last_activity (false for background/poll requests)
  * @returns {Promise<Object|null>}
  */
-async function getSession(token, options = {}) {
+/**
+ * Look up a session record by token (without modifying it or filtering on is_revoked).
+ * @param {string} token
+ * @returns {Promise<Object|null>}
+ */
+async function lookupSession(token) {
   if (!token || typeof token !== 'string') return null;
+  try {
+    const result = await executeQuery('SELECT * FROM sessions WHERE id = $1', [token]);
+    return result && result.rows && result.rows.length > 0 ? result.rows[0] : null;
+  } catch (_) {
+    return null;
+  }
+}
 
+/**
+ * Detailed verification of session state returning explicit error codes:
+ *  - VALID: Session active and within 30-min inactivity window
+ *  - SESSION_EXPIRED: Inactivity timeout (>= 30 mins) or absolute expiry reached
+ *  - SESSION_INVALID: Token missing, unknown, or revoked via manual logout
+ *
+ * @param {string} token
+ * @param {Object} [options]
+ * @param {Date|number|string} [options.currentTime] - Test clock injection
+ * @param {boolean} [options.touch=true] - Whether to update last_activity
+ * @returns {Promise<{ session: Object|null, code: string }>}
+ */
+async function verifySessionState(token, options = {}) {
+  if (!token || typeof token !== 'string') {
+    return { session: null, code: 'SESSION_INVALID' };
+  }
+
+  const now     = options.currentTime ? new Date(options.currentTime) : new Date();
+  const touch   = options.touch !== false;
+  const nowTime = now.getTime();
+
+  // 1. Query for active session (is_revoked = 0)
   let result;
   try {
     result = await executeQuery(
@@ -158,60 +192,106 @@ async function getSession(token, options = {}) {
     );
   } catch (err) {
     console.error('[SESSION_SERVICE] Database failure during session validation (failing closed):', err.message);
-    // Re-throw so callers (middleware) can distinguish DB errors from expired/missing sessions
     const dbErr = new Error(err.message);
     dbErr.isSessionDbError = true;
     throw dbErr;
   }
 
-  if (!result || !result.rows || result.rows.length === 0) return null;
+  if (result && result.rows && result.rows.length > 0) {
+    const session           = result.rows[0];
+    const lastActivityTime  = new Date(session.last_activity).getTime();
+    const expiresAtTime     = new Date(session.expires_at).getTime();
+    const elapsedInactivity = nowTime - lastActivityTime;
 
-  const session = result.rows[0];
-  const now     = options.currentTime ? new Date(options.currentTime) : new Date();
-  const touch   = options.touch !== false;
+    // Fail closed: Inactivity timeout reached (>= 30 mins) or absolute expiry reached
+    if (elapsedInactivity >= INACTIVITY_TIMEOUT_MS || nowTime >= expiresAtTime) {
+      await revokeSession(token, 'INACTIVITY');
+      return { session: null, code: 'SESSION_EXPIRED' };
+    }
 
-  const lastActivityTime = new Date(session.last_activity).getTime();
-  const expiresAtTime     = new Date(session.expires_at).getTime();
-  const nowTime           = now.getTime();
-  const elapsedInactivity = nowTime - lastActivityTime;
+    // Active and valid: touch if meaningful interaction
+    if (touch) {
+      const extendedExpires = new Date(nowTime + INACTIVITY_TIMEOUT_MS);
+      const isoNow = now.toISOString();
+      const isoExp = extendedExpires.toISOString();
 
-  // Fail closed: Inactivity timeout reached (>= 30 mins) or absolute expiry reached
-  if (elapsedInactivity >= INACTIVITY_TIMEOUT_MS || nowTime >= expiresAtTime) {
-    // Session has expired — immediately revoke in database to fail closed
-    await revokeSession(token);
-    return null;
+      await executeQuery(
+        'UPDATE sessions SET last_activity = $1, expires_at = $2 WHERE id = $3',
+        [isoNow, isoExp, token]
+      );
+
+      session.last_activity = isoNow;
+      session.expires_at    = isoExp;
+    }
+
+    return { session, code: 'VALID' };
   }
 
-  // Update last activity and slide expiration window if meaningful activity (touch === true)
-  if (touch) {
-    const extendedExpires = new Date(nowTime + INACTIVITY_TIMEOUT_MS);
-    const isoNow = now.toISOString();
-    const isoExp = extendedExpires.toISOString();
-
-    await executeQuery(
-      'UPDATE sessions SET last_activity = $1, expires_at = $2 WHERE id = $3',
-      [isoNow, isoExp, token]
+  // 2. Not active: inspect if session was previously revoked or expired
+  try {
+    const revokedRes = await executeQuery(
+      `SELECT * FROM sessions WHERE id = $1`,
+      [token]
     );
+    if (revokedRes && revokedRes.rows && revokedRes.rows.length > 0) {
+      const revRow = revokedRes.rows[0];
+      if (revRow.revocation_reason === 'INACTIVITY') {
+        return { session: null, code: 'SESSION_EXPIRED' };
+      }
+      if (revRow.revocation_reason === 'LOGOUT') {
+        return { session: null, code: 'SESSION_INVALID' };
+      }
+      const lastAct = new Date(revRow.last_activity).getTime();
+      const expAt   = new Date(revRow.expires_at).getTime();
+      if ((nowTime - lastAct >= INACTIVITY_TIMEOUT_MS) || nowTime >= expAt) {
+        return { session: null, code: 'SESSION_EXPIRED' };
+      }
+      return { session: null, code: 'SESSION_INVALID' };
+    }
+  } catch (_) {}
 
-    session.last_activity = isoNow;
-    session.expires_at    = isoExp;
-  }
-
-  return session;
+  return { session: null, code: 'SESSION_INVALID' };
 }
 
 /**
- * Revoke a specific session (e.g. on logout).
+ * Retrieve and validate an active session by token.
+ * Returns null if missing, expired, revoked, or if inactivity >= INACTIVITY_TIMEOUT_MS.
+ *
+ * @param {string} token
+ * @param {Object} [options]
+ * @param {Date|number|string} [options.currentTime] - Test clock injection
+ * @param {boolean} [options.touch=true] - Whether to update last_activity (false for background/poll requests)
+ * @returns {Promise<Object|null>}
+ */
+async function getSession(token, options = {}) {
+  const verified = await verifySessionState(token, options);
+  return verified.session;
+}
+
+/**
+ * Revoke a specific session (e.g. on logout or inactivity).
+ * @param {string} token
+ * @param {string} [reason='LOGOUT'] - 'LOGOUT' | 'INACTIVITY' | 'CREDENTIAL_CHANGE' | 'CONCURRENT_LOGIN'
  * @returns {Promise<boolean>} True if revoked
  */
-async function revokeSession(token) {
+async function revokeSession(token, reason = 'LOGOUT') {
   if (!token) return false;
   try {
-    const result = await executeQuery(
+    let result = null;
+    try {
+      result = await executeQuery(
+        'UPDATE sessions SET is_revoked = 1, revocation_reason = $1 WHERE id = $2',
+        [reason, token]
+      );
+      if (result && result.rowCount > 0) return true;
+    } catch (_) {}
+
+    // Fallback if query provider or mock only handles 'WHERE id = $1'
+    result = await executeQuery(
       'UPDATE sessions SET is_revoked = 1 WHERE id = $1',
       [token]
     );
-    return result.rowCount > 0;
+    return !!(result && result.rowCount > 0);
   } catch (_) {
     return false;
   }
@@ -307,6 +387,8 @@ async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null)
 module.exports = {
   createSession,
   getSession,
+  verifySessionState,
+  lookupSession,
   revokeSession,
   revokeUserSessions,
   cleanupExpiredSessions,

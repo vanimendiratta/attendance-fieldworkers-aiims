@@ -584,7 +584,7 @@ async function runTests() {
       'Authorization': `Bearer ${priyaToken}`,
       'x-employer-id': 'ORG-001'
     }, {
-      photo: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/9k=',
+      photo: testHelper.createUniquePhotoDataUri(1),
       latitude: 28.5672,
       longitude: 77.2100,
       accuracy: 10,

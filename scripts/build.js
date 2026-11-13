@@ -17,6 +17,7 @@ const requiredDirs = [
   'uploads',
   'uploads/checkins',
   'uploads/checkouts',
+  'backups',
   'public',
   'src/db',
   'src/routes',

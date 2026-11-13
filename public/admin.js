@@ -53,6 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnOpenHotelStays) btnOpenHotelStays.addEventListener('click', openHotelStaysModal);
   initLeavesControls();
   initGeofenceControls();
+  init2FAControls();
 });
 
 /**
@@ -249,6 +250,26 @@ async function handleAdminLogin(e) {
       return;
     }
 
+    // Two-Factor Authentication Gate: pre-auth challenge returned
+    if (data.requires_2fa) {
+      pendingAdminChallengeToken = data.challenge_token;
+      document.getElementById('adminLoginModal').classList.remove('active');
+      document.getElementById('adminLoginModal').style.display = 'none';
+
+      const otpModal = document.getElementById('adminOtpModal');
+      const otpErr = document.getElementById('adminOtpError');
+      if (otpErr) otpErr.style.display = 'none';
+      otpModal.style.display = 'flex';
+      otpModal.classList.add('active');
+
+      const otpInput = document.getElementById('adminOtpCode');
+      if (otpInput) {
+        otpInput.value = '';
+        setTimeout(() => otpInput.focus(), 100);
+      }
+      return;
+    }
+
     currentEmployerSession = {
       token: data.token || (data.admin_session && data.admin_session.token),
       employer: data.employer,
@@ -281,7 +302,7 @@ async function handleAdminLogout() {
   currentEmployerSession = null;
 
   if (window.SessionTimeoutManager) {
-    window.SessionTimeoutManager.expireNow('logout');
+    window.SessionTimeoutManager.handleManualLogout();
   }
 
   showAdminLoginModal();
@@ -304,6 +325,11 @@ function setupLoggedInAdmin(session) {
         localStorage.removeItem('apex_employer_admin_session');
         currentEmployerSession = null;
         showAdminLoginModal('Your session expired due to inactivity. Please sign in again.');
+      },
+      onLogout: function() {
+        localStorage.removeItem('apex_employer_admin_session');
+        currentEmployerSession = null;
+        showAdminLoginModal();
       }
     });
     window.SessionTimeoutManager.resetTimer();
@@ -337,6 +363,15 @@ function getAuthHeaders() {
   return headers;
 }
 
+function getAuthenticatedPhotoUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  if (url.startsWith('data:')) return url;
+  const token = currentEmployerSession?.token;
+  if (!token) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 /**
  * Authenticated API Fetch Wrapper
  * Intercepts 401 Unauthorized responses, clears stale sessions and displays the sign-in modal
@@ -348,10 +383,22 @@ async function adminFetch(url, options = {}) {
     console.warn('[AUTH] Admin session invalid or expired on backend. Requiring sign-in.');
     localStorage.removeItem('apex_employer_admin_session');
     currentEmployerSession = null;
-    if (window.SessionTimeoutManager) {
-      window.SessionTimeoutManager.showExpiredModal('Your administrator session expired due to inactivity. Please log in again.');
+
+    let data = {};
+    try {
+      const cloned = res.clone ? res.clone() : res;
+      data = await cloned.json().catch(function() { return {}; });
+    } catch (_) {}
+
+    if (data && data.code === 'SESSION_EXPIRED') {
+      if (window.SessionTimeoutManager) {
+        window.SessionTimeoutManager.showExpiredModal('Your administrator session expired due to inactivity. Please log in again.');
+      } else {
+        showAdminLoginModal('Your session expired due to inactivity. Please sign in again.');
+      }
     } else {
-      showAdminLoginModal('Your session expired due to inactivity. Please sign in again.');
+      // SESSION_INVALID, UNAUTHENTICATED, etc. Show normal login modal without expired popup
+      showAdminLoginModal();
     }
     throw new Error('401 Unauthorized');
   }
@@ -951,11 +998,11 @@ function renderAttendanceDailyRow(r, dateStr, isInsideDedicatedTeamGroup = false
       : '<span class="badge badge-success">Working</span>');
 
   const checkinPhoto = r.checkin_photo
-    ? `<img src="${r.checkin_photo}" class="table-photo-thumb" alt="Checkin" onclick="event.stopPropagation(); openPhotoLightbox('${r.checkin_photo}')" title="Click to view full photo">`
+    ? `<img src="${getAuthenticatedPhotoUrl(r.checkin_photo)}" class="table-photo-thumb" alt="Checkin" onclick="event.stopPropagation(); openPhotoLightbox('${r.checkin_photo}')" title="Click to view full photo">`
     : '<span style="color: var(--color-text-muted);">None</span>';
 
   const checkoutPhoto = r.checkout_photo
-    ? `<img src="${r.checkout_photo}" class="table-photo-thumb" alt="Checkout" onclick="event.stopPropagation(); openPhotoLightbox('${r.checkout_photo}')" title="Click to view full photo">`
+    ? `<img src="${getAuthenticatedPhotoUrl(r.checkout_photo)}" class="table-photo-thumb" alt="Checkout" onclick="event.stopPropagation(); openPhotoLightbox('${r.checkout_photo}')" title="Click to view full photo">`
     : '<span style="color: var(--color-text-muted);">--</span>';
 
   const isTravel = r.work_mode === 'TRAVEL';
@@ -1626,14 +1673,14 @@ async function openAttendanceDrawer(recordId) {
     }
 
     // Photos
-    document.getElementById('drwCheckinPhoto').src = record.checkin_photo;
+    document.getElementById('drwCheckinPhoto').src = getAuthenticatedPhotoUrl(record.checkin_photo);
     document.getElementById('drwCheckinPhotoTime').textContent = `Time: ${new Date(record.checkin_server_timestamp).toLocaleTimeString()}`;
     document.getElementById('drwCheckinPhotoAcc').textContent = `GPS: ±${record.checkin_accuracy}m accuracy`;
 
     const checkoutBox = document.getElementById('drwCheckoutBox');
     if (record.checkout_photo && record.checkout_server_timestamp) {
       checkoutBox.style.opacity = '1';
-      document.getElementById('drwCheckoutPhoto').src = record.checkout_photo;
+      document.getElementById('drwCheckoutPhoto').src = getAuthenticatedPhotoUrl(record.checkout_photo);
       document.getElementById('drwCheckoutPhotoTime').textContent = `Time: ${new Date(record.checkout_server_timestamp).toLocaleTimeString()}`;
       document.getElementById('drwCheckoutPhotoAcc').textContent = `GPS: ±${record.checkout_accuracy}m accuracy`;
     } else {
@@ -1906,6 +1953,7 @@ async function loadEmployees() {
               <span>Timesheet</span>
             </button>
             <button class="btn btn-secondary" onclick="handleEditEmployee('${escapeHtml(e.id)}', '${escapeHtml(e.name)}', '${escapeHtml(e.department || '')}', '${escapeHtml(e.designation || '')}')" style="padding: 4px 10px; font-size: 11px;">Edit Profile</button>
+            <button class="btn btn-secondary" onclick="handleChangeEmployeePassword('${escapeHtml(e.id)}', '${escapeHtml(e.name)}')" style="padding: 4px 10px; font-size: 11px;">Change Password</button>
             <button class="btn btn-danger" onclick="handleDeleteEmployee('${escapeHtml(e.id)}', '${escapeHtml(e.name)}')" style="padding: 4px 10px; font-size: 11px;">Delete</button>
           </div>
         </td>
@@ -2003,15 +2051,22 @@ window.handleEditEmployee = async function(empId, currentName, currentDept, curr
   if (newDept === null) return;
   const newDesig = window.prompt(`Update designation for ${newName || currentName} (${empId}):`, currentDesig || 'Senior Research Officer');
   if (newDesig === null) return;
+  const newPass = window.prompt(`Update password for ${newName || currentName} (${empId}) - leave blank to keep current:`, '');
+  if (newPass === null) return;
+
+  const payload = {
+    name: newName.trim() || currentName,
+    department: newDept.trim(),
+    designation: newDesig.trim()
+  };
+  if (newPass.trim()) {
+    payload.password = newPass.trim();
+  }
 
   try {
     const res = await adminFetch(`/api/employees/${encodeURIComponent(empId)}`, {
       method: 'PUT',
-      body: JSON.stringify({
-        name: newName.trim() || currentName,
-        department: newDept.trim(),
-        designation: newDesig.trim()
-      })
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
     if (data.success) {
@@ -2021,6 +2076,37 @@ window.handleEditEmployee = async function(empId, currentName, currentDept, curr
     }
   } catch (err) {
     alert(`Error updating employee: ${err.message}`);
+  }
+};
+
+/**
+ * Change Employee Password Handler (Admin Level)
+ */
+window.handleChangeEmployeePassword = async function(empId, currentName) {
+  const newPass = window.prompt(
+    `Set new password for ${currentName || 'employee'} (${empId}):\n\nRequirements:\n- Minimum 8 characters\n- At least 1 uppercase letter\n- At least 1 lowercase letter\n- At least 1 number\n- At least 1 special character (!@#$%^&* etc.)`
+  );
+  if (newPass === null) return;
+  if (!newPass.trim()) {
+    alert('Password cannot be empty.');
+    return;
+  }
+
+  try {
+    const res = await adminFetch(`/api/employees/${encodeURIComponent(empId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        password: newPass.trim()
+      })
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert(`Password updated successfully for ${currentName || empId}.`);
+    } else {
+      alert(`Password update failed: ${data.error || 'Server error'}`);
+    }
+  } catch (err) {
+    alert(`Error updating password: ${err.message}`);
   }
 };
 
@@ -2045,6 +2131,7 @@ async function loadSettings() {
     document.getElementById('settingShiftHours').value = s.shift_hours;
     document.getElementById('settingTimezone').value = s.timezone;
     loadGeofences();
+    loadAdmin2faStatus();
   } catch (err) {
     console.error('Error loading settings:', err);
   }
@@ -2775,7 +2862,7 @@ function openPhotoLightbox(src, label) {
   const img     = document.getElementById('photoLightboxImg');
   const lbl     = document.getElementById('photoLightboxLabel');
   if (!overlay || !img) return;
-  img.src = src;
+  img.src = getAuthenticatedPhotoUrl(src);
   if (lbl) lbl.textContent = label || '';
   overlay.classList.add('active');
   document.body.style.overflow = 'hidden';
@@ -3048,11 +3135,11 @@ function renderTimesheetSessions(records) {
 
     // Photos
     const checkinPhoto = r.checkin_photo 
-      ? `<img src="${r.checkin_photo}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkin_photo}', 'Check-in: ${escapeHtml(r.employee_name || '')} (${dateStr})')" title="View check-in photo" alt="Checkin">`
+      ? `<img src="${getAuthenticatedPhotoUrl(r.checkin_photo)}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkin_photo}', 'Check-in: ${escapeHtml(r.employee_name || '')} (${dateStr})')" title="View check-in photo" alt="Checkin">`
       : '<span style="color: var(--color-text-muted); font-size: 11px;">--</span>';
 
     const checkoutPhoto = r.checkout_photo 
-      ? `<img src="${r.checkout_photo}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkout_photo}', 'Checkout: ${escapeHtml(r.employee_name || '')} (${dateStr})')" title="View checkout photo" alt="Checkout">`
+      ? `<img src="${getAuthenticatedPhotoUrl(r.checkout_photo)}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkout_photo}', 'Checkout: ${escapeHtml(r.employee_name || '')} (${dateStr})')" title="View checkout photo" alt="Checkout">`
       : '<span style="color: var(--color-text-muted); font-size: 11px;">--</span>';
 
     // Location coordinates
@@ -4398,5 +4485,475 @@ window.handleSaveRecordLeave = handleSaveRecordLeave;
 window.handleDeleteLeave = handleDeleteLeave;
 window.handleApproveLeave = handleApproveLeave;
 window.loadLeavesView = loadLeavesView;
+
+// ---------------------------------------------------------------------------
+// Admin Two-Factor Authentication (TOTP / RFC 6238) Client Controllers
+// ---------------------------------------------------------------------------
+let pendingAdminChallengeToken = null;
+let pending2faSetupData = null;
+
+function init2FAControls() {
+  const otpForm = document.getElementById('adminOtpForm');
+  if (otpForm) otpForm.addEventListener('submit', handleAdminOtpSubmit);
+
+  const recoveryForm = document.getElementById('adminRecoveryForm');
+  if (recoveryForm) recoveryForm.addEventListener('submit', handleAdminRecoverySubmit);
+
+  const linkUseRecovery = document.getElementById('linkUseRecoveryCode');
+  if (linkUseRecovery) {
+    linkUseRecovery.addEventListener('click', (e) => {
+      e.preventDefault();
+      document.getElementById('adminOtpModal').style.display = 'none';
+      document.getElementById('adminOtpModal').classList.remove('active');
+      const recModal = document.getElementById('adminRecoveryCodeModal');
+      const recErr = document.getElementById('adminRecoveryError');
+      if (recErr) recErr.style.display = 'none';
+      recModal.style.display = 'flex';
+      recModal.classList.add('active');
+      const recInput = document.getElementById('adminRecoveryInput');
+      if (recInput) {
+        recInput.value = '';
+        setTimeout(() => recInput.focus(), 100);
+      }
+    });
+  }
+
+  const linkBackToOtp = document.getElementById('linkBackToOtp');
+  if (linkBackToOtp) {
+    linkBackToOtp.addEventListener('click', (e) => {
+      e.preventDefault();
+      document.getElementById('adminRecoveryCodeModal').style.display = 'none';
+      document.getElementById('adminRecoveryCodeModal').classList.remove('active');
+      const otpModal = document.getElementById('adminOtpModal');
+      const otpErr = document.getElementById('adminOtpError');
+      if (otpErr) otpErr.style.display = 'none';
+      otpModal.style.display = 'flex';
+      otpModal.classList.add('active');
+      const otpInput = document.getElementById('adminOtpCode');
+      if (otpInput) setTimeout(() => otpInput.focus(), 100);
+    });
+  }
+
+  const linkBackLogin1 = document.getElementById('linkBackToAdminLogin');
+  if (linkBackLogin1) {
+    linkBackLogin1.addEventListener('click', (e) => {
+      e.preventDefault();
+      pendingAdminChallengeToken = null;
+      document.getElementById('adminOtpModal').style.display = 'none';
+      document.getElementById('adminOtpModal').classList.remove('active');
+      showAdminLoginModal();
+    });
+  }
+
+  const linkBackLogin2 = document.getElementById('linkCancelRecovery');
+  if (linkBackLogin2) {
+    linkBackLogin2.addEventListener('click', (e) => {
+      e.preventDefault();
+      pendingAdminChallengeToken = null;
+      document.getElementById('adminRecoveryCodeModal').style.display = 'none';
+      document.getElementById('adminRecoveryCodeModal').classList.remove('active');
+      showAdminLoginModal();
+    });
+  }
+
+  const btnSetup = document.getElementById('btnSetup2FA');
+  if (btnSetup) btnSetup.addEventListener('click', handleStart2faSetup);
+
+  const btnCloseSetup = document.getElementById('btnClose2faSetupModal');
+  if (btnCloseSetup) {
+    btnCloseSetup.addEventListener('click', () => {
+      document.getElementById('admin2faSetupModal').style.display = 'none';
+      document.getElementById('admin2faSetupModal').classList.remove('active');
+    });
+  }
+
+  const setupForm = document.getElementById('setup2faForm');
+  if (setupForm) setupForm.addEventListener('submit', handleConfirm2faSetup);
+
+  const chkSaved = document.getElementById('chkSavedRecoveryCodes');
+  const btnFinish = document.getElementById('btnFinish2faSetup');
+  if (chkSaved && btnFinish) {
+    chkSaved.addEventListener('change', () => {
+      btnFinish.disabled = !chkSaved.checked;
+    });
+    btnFinish.addEventListener('click', () => {
+      document.getElementById('admin2faSetupModal').style.display = 'none';
+      document.getElementById('admin2faSetupModal').classList.remove('active');
+      loadAdmin2faStatus();
+    });
+  }
+
+  const btnCopySec = document.getElementById('btnCopy2faSecret');
+  if (btnCopySec) {
+    btnCopySec.addEventListener('click', () => {
+      const secInput = document.getElementById('setup2faSecretText');
+      if (secInput && secInput.value) {
+        navigator.clipboard.writeText(secInput.value).then(() => {
+          btnCopySec.textContent = 'Copied!';
+          setTimeout(() => { btnCopySec.textContent = 'Copy Key'; }, 2000);
+        }).catch(() => {});
+      }
+    });
+  }
+
+  const btnCopyCodes = document.getElementById('btnCopyRecoveryCodes');
+  if (btnCopyCodes) {
+    btnCopyCodes.addEventListener('click', () => {
+      if (pending2faSetupData && pending2faSetupData.recovery_codes) {
+        const text = pending2faSetupData.recovery_codes.join('\n');
+        navigator.clipboard.writeText(text).then(() => {
+          btnCopyCodes.textContent = 'Copied!';
+          setTimeout(() => { btnCopyCodes.textContent = 'Copy Codes'; }, 2000);
+        }).catch(() => {});
+      }
+    });
+  }
+
+  const btnDownloadCodes = document.getElementById('btnDownloadRecoveryCodes');
+  if (btnDownloadCodes) {
+    btnDownloadCodes.addEventListener('click', () => {
+      if (pending2faSetupData && pending2faSetupData.recovery_codes) {
+        const text = 'AIIMS CDER Operations - Emergency Backup Recovery Codes\n' +
+          'Generated on: ' + new Date().toISOString() + '\n\n' +
+          pending2faSetupData.recovery_codes.join('\n') + '\n\n' +
+          'Keep these codes safe and private. Each code can be used once.\n';
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'aiims_admin_2fa_recovery_codes.txt';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+    });
+  }
+
+  const btnDisable = document.getElementById('btnDisable2FA');
+  if (btnDisable) btnDisable.addEventListener('click', handleDisable2FA);
+
+  const btnRegen = document.getElementById('btnRegenRecoveryCodes');
+  if (btnRegen) btnRegen.addEventListener('click', handleRegenerateRecoveryCodes);
+}
+
+async function handleAdminOtpSubmit(e) {
+  e.preventDefault();
+  const errorEl = document.getElementById('adminOtpError');
+  errorEl.style.display = 'none';
+
+  const otpInput = document.getElementById('adminOtpCode');
+  const otp = otpInput ? otpInput.value.trim() : '';
+
+  if (!otp || !/^\d{6}$/.test(otp)) {
+    errorEl.textContent = 'Please enter a valid 6-digit verification code.';
+    errorEl.style.display = 'block';
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/employer/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_token: pendingAdminChallengeToken,
+        otp
+      })
+    });
+
+    let data;
+    try {
+      data = await res.json();
+    } catch (_parseErr) {
+      data = { success: false, error: `Server error (${res.status}): Please check backend service.` };
+    }
+
+    if (res.status === 409 && data.code === 'ACTIVE_SESSION_EXISTS') {
+      errorEl.textContent = data.error || 'This administrator account is already logged in elsewhere.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    if (!data.success) {
+      errorEl.textContent = data.error || 'Invalid verification code.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    pendingAdminChallengeToken = null;
+    currentEmployerSession = {
+      token: data.token || (data.admin_session && data.admin_session.token),
+      employer: data.employer,
+      admin_username: data.admin_session.admin_username,
+      employer_id: data.employer.id
+    };
+
+    localStorage.setItem('apex_employer_admin_session', JSON.stringify(currentEmployerSession));
+    const otpModal = document.getElementById('adminOtpModal');
+    otpModal.style.display = 'none';
+    otpModal.classList.remove('active');
+    setupLoggedInAdmin(currentEmployerSession);
+
+  } catch (err) {
+    errorEl.textContent = `Connection error: ${err.message || 'Unable to reach backend server.'}`;
+    errorEl.style.display = 'block';
+  }
+}
+
+async function handleAdminRecoverySubmit(e) {
+  e.preventDefault();
+  const errorEl = document.getElementById('adminRecoveryError');
+  errorEl.style.display = 'none';
+
+  const recInput = document.getElementById('adminRecoveryInput');
+  const code = recInput ? recInput.value.trim().toUpperCase() : '';
+
+  if (!code) {
+    errorEl.textContent = 'Please enter a recovery code.';
+    errorEl.style.display = 'block';
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/employer/use-recovery-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_token: pendingAdminChallengeToken,
+        recovery_code: code
+      })
+    });
+
+    let data;
+    try {
+      data = await res.json();
+    } catch (_parseErr) {
+      data = { success: false, error: `Server error (${res.status}): Please check backend service.` };
+    }
+
+    if (res.status === 409 && data.code === 'ACTIVE_SESSION_EXISTS') {
+      errorEl.textContent = data.error || 'This administrator account is already logged in elsewhere.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    if (!data.success) {
+      errorEl.textContent = data.error || 'Invalid recovery code.';
+      errorEl.style.display = 'block';
+      return;
+    }
+
+    pendingAdminChallengeToken = null;
+    currentEmployerSession = {
+      token: data.token || (data.admin_session && data.admin_session.token),
+      employer: data.employer,
+      admin_username: data.admin_session.admin_username,
+      employer_id: data.employer.id
+    };
+
+    localStorage.setItem('apex_employer_admin_session', JSON.stringify(currentEmployerSession));
+    const recModal = document.getElementById('adminRecoveryCodeModal');
+    recModal.style.display = 'none';
+    recModal.classList.remove('active');
+    setupLoggedInAdmin(currentEmployerSession);
+
+  } catch (err) {
+    errorEl.textContent = `Connection error: ${err.message || 'Unable to reach backend server.'}`;
+    errorEl.style.display = 'block';
+  }
+}
+
+async function loadAdmin2faStatus() {
+  if (!currentEmployerSession) return;
+  try {
+    const res = await adminFetch('/api/admin/2fa/status');
+    const data = await res.json();
+    if (!data.success) return;
+
+    const badge = document.getElementById('admin2faStatusBadge');
+    const details = document.getElementById('admin2faDetailsText');
+    const btnSetup = document.getElementById('btnSetup2FA');
+    const btnDisable = document.getElementById('btnDisable2FA');
+    const btnRegen = document.getElementById('btnRegenRecoveryCodes');
+
+    if (data.totp_enabled) {
+      if (badge) {
+        badge.textContent = 'Active (TOTP Protected)';
+        badge.className = 'badge badge-success';
+      }
+      if (details) {
+        details.textContent = `Two-factor authentication is active. ${data.remaining_recovery_codes} backup recovery code(s) remaining.`;
+      }
+      if (btnSetup) btnSetup.style.display = 'none';
+      if (btnDisable) btnDisable.style.display = 'inline-flex';
+      if (btnRegen) btnRegen.style.display = 'inline-flex';
+    } else {
+      if (badge) {
+        badge.textContent = 'Disabled';
+        badge.className = 'badge badge-secondary';
+      }
+      if (details) {
+        details.textContent = 'Status: Not configured. Enable 2FA to protect administrative operations with mandatory TOTP verification.';
+      }
+      if (btnSetup) btnSetup.style.display = 'inline-flex';
+      if (btnDisable) btnDisable.style.display = 'none';
+      if (btnRegen) btnRegen.style.display = 'none';
+    }
+  } catch (err) {
+    console.error('Error loading 2FA status:', err);
+  }
+}
+
+async function handleStart2faSetup() {
+  const modal = document.getElementById('admin2faSetupModal');
+  const step1 = document.getElementById('setup2faStep1');
+  const step2 = document.getElementById('setup2faStep2');
+  const errEl = document.getElementById('setup2faError');
+  const qrContainer = document.getElementById('setup2faQrContainer');
+  const otpInput = document.getElementById('setup2faOtp');
+
+  if (errEl) errEl.style.display = 'none';
+  if (otpInput) otpInput.value = '';
+  if (step1) step1.style.display = 'block';
+  if (step2) step2.style.display = 'none';
+
+  try {
+    const res = await adminFetch('/api/admin/2fa/setup-begin', { method: 'POST' });
+    const data = await res.json();
+    if (!data.success) {
+      alert(data.error || 'Failed to start 2FA configuration.');
+      return;
+    }
+
+    pending2faSetupData = data;
+    document.getElementById('setup2faSecretText').value = data.secret;
+
+    qrContainer.innerHTML = '';
+    if (window.QRCode) {
+      new window.QRCode(qrContainer, {
+        text: data.provisioning_uri,
+        width: 180,
+        height: 180,
+        colorDark: '#000000',
+        colorLight: '#ffffff',
+        correctLevel: window.QRCode.CorrectLevel.M
+      });
+    } else {
+      qrContainer.innerHTML = '<div style="padding: 16px; text-align: center; color: var(--color-text-secondary); font-size: 13px;">' +
+        'Enter this key in your authenticator app:<br>' +
+        '<code style="font-size: 14px; font-weight: bold; letter-spacing: 1px; color: var(--color-primary);">' + data.secret + '</code>' +
+        '</div>';
+    }
+
+    modal.style.display = 'flex';
+    modal.classList.add('active');
+    setTimeout(() => { if (otpInput) otpInput.focus(); }, 150);
+
+  } catch (err) {
+    alert(`Error initiating 2FA setup: ${err.message}`);
+  }
+}
+
+async function handleConfirm2faSetup(e) {
+  e.preventDefault();
+  const errEl = document.getElementById('setup2faError');
+  errEl.style.display = 'none';
+
+  const otpInput = document.getElementById('setup2faOtp');
+  const otp = otpInput ? otpInput.value.trim() : '';
+
+  if (!otp || !/^\d{6}$/.test(otp)) {
+    errEl.textContent = 'Please enter the 6-digit code shown in your authenticator app.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  try {
+    const res = await adminFetch('/api/admin/2fa/setup-confirm', {
+      method: 'POST',
+      body: JSON.stringify({ otp })
+    });
+    const data = await res.json();
+
+    if (!data.success) {
+      errEl.textContent = data.error || 'Verification failed.';
+      errEl.style.display = 'block';
+      return;
+    }
+
+    pending2faSetupData = data;
+
+    // Show Step 2 (Recovery Codes)
+    document.getElementById('setup2faStep1').style.display = 'none';
+    const step2 = document.getElementById('setup2faStep2');
+    step2.style.display = 'block';
+
+    const list = document.getElementById('setup2faRecoveryList');
+    list.innerHTML = '';
+    (data.recovery_codes || []).forEach(code => {
+      const item = document.createElement('div');
+      item.textContent = code;
+      list.appendChild(item);
+    });
+
+    const chk = document.getElementById('chkSavedRecoveryCodes');
+    if (chk) chk.checked = false;
+    const btnFinish = document.getElementById('btnFinish2faSetup');
+    if (btnFinish) btnFinish.disabled = true;
+
+  } catch (err) {
+    errEl.textContent = `Error verifying setup code: ${err.message}`;
+    errEl.style.display = 'block';
+  }
+}
+
+async function handleDisable2FA() {
+  const pwd = prompt('Enter your administrator password to disable Two-Factor Authentication:');
+  if (!pwd) return;
+
+  const otp = prompt('Enter your current 6-digit authenticator code (optional):') || '';
+
+  try {
+    const res = await adminFetch('/api/admin/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password: pwd, otp: otp.trim() })
+    });
+    const data = await res.json();
+    if (!data.success) {
+      alert(data.error || 'Failed to disable 2FA.');
+      return;
+    }
+    alert('Two-factor authentication has been disabled.');
+    loadAdmin2faStatus();
+  } catch (err) {
+    alert(`Error disabling 2FA: ${err.message}`);
+  }
+}
+
+async function handleRegenerateRecoveryCodes() {
+  const otp = prompt('Enter your current 6-digit authenticator code to regenerate recovery codes:');
+  if (!otp || !/^\d{6}$/.test(otp.trim())) {
+    if (otp) alert('Please provide a valid 6-digit code.');
+    return;
+  }
+
+  try {
+    const res = await adminFetch('/api/admin/2fa/regenerate-recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ otp: otp.trim() })
+    });
+    const data = await res.json();
+    if (!data.success) {
+      alert(data.error || 'Failed to regenerate recovery codes.');
+      return;
+    }
+
+    const codes = (data.recovery_codes || []).join('\n');
+    alert('New Emergency Recovery Codes (store these securely):\n\n' + codes);
+    loadAdmin2faStatus();
+  } catch (err) {
+    alert(`Error regenerating recovery codes: ${err.message}`);
+  }
+}
 
 

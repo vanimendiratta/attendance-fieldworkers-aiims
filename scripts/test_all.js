@@ -37,6 +37,16 @@ const suites = [
   { name: 'Single Active Session Policy Across App & EMS (8 Tests)',cmd: 'node test/single_active_session.test.js',             requiresDb: false },
   { name: 'Single Active Session Atomic Concurrency (10 Tests)',    cmd: 'node test/single_active_session_concurrency.test.js', requiresDb: true },
   { name: 'EMS Production End-to-End Workflow & QA Gate (26 Tests)',cmd: 'node test/ems_end_to_end_workflow.test.js',         requiresDb: false },
+  { name: 'Image Storage Refactoring & Optimization (1280px, WebP, Anti-IDOR)', cmd: 'node test/image_storage_refactoring.test.js', requiresDb: true },
+  { name: 'Garage S3 Object Storage & Security Gate (AWS SDK v3, Presigned URLs)', cmd: 'node test/garage_s3_storage.test.js', requiresDb: true },
+  { name: 'Automated Daily & Weekly Backup, Encryption & Restoration', cmd: 'node test/backup_restore.test.js', requiresDb: true },
+  { name: 'Security Headers, CSRF, Form/API Validation & Pagination', cmd: 'node test/security_headers_validation.test.js', requiresDb: true },
+  { name: 'GPS Accuracy, Intelligent Boundary Analysis & Field-Site Detection', cmd: 'node test/field_site_gps_detection.test.js', requiresDb: true },
+  { name: 'Manual Logout vs 30-Minute Inactivity Session Expiration (12 Tests)', cmd: 'node test/session_logout_vs_expiry.test.js', requiresDb: true },
+  { name: 'Admin-Only Two-Factor Authentication (2FA) Security Gate (20 Tests)', cmd: 'node test/admin_2fa.test.js', requiresDb: false },
+  { name: 'Production Configuration & Credential Validator (8 Tests)', cmd: 'node test/production_config_validation.test.js', requiresDb: false },
+  { name: 'Garage S3 Hardening, Image Validation & Disaster Recovery (6 Suites)', cmd: 'node test/garage_hardening_and_dr.test.js', requiresDb: true },
+  { name: 'Real Garage S3 Object Storage Integration (Opt-In Cloud Test)', cmd: 'node test/garage_real_s3_integration.test.js', requiresDb: false },
 ];
 
 console.log('===============================================================');

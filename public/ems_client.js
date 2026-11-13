@@ -28,8 +28,14 @@ const EmsClient = {
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
+      if (res.status === 401 && data.code === 'SESSION_EXPIRED') {
+        if (window.SessionTimeoutManager) {
+          window.SessionTimeoutManager.showExpiredModal('Your session expired due to inactivity. Please log in again.');
+        }
+      }
       const err = new Error(data.error || (data.details ? data.details.join(', ') : 'Request failed'));
       err.status = res.status;
+      err.code = data.code;
       err.data = data;
       throw err;
     }

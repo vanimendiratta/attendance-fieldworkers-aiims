@@ -1,0 +1,45 @@
+/* Form Validation UI Styling — Senior Enterprise AIIMS Attendance System */
+
+.form-group {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.form-input.is-invalid,
+.form-select.is-invalid,
+.searchable-input.is-invalid {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15) !important;
+}
+
+.form-input.is-valid,
+.form-select.is-valid,
+.searchable-input.is-valid {
+  border-color: #10b981 !important;
+}
+
+.form-feedback-error {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: #ef4444;
+  margin-top: 4px;
+  line-height: 1.4;
+  transition: opacity 0.15s ease-in-out;
+}
+
+.form-feedback-success {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: #10b981;
+  margin-top: 4px;
+}
+
+.btn-processing {
+  opacity: 0.75 !important;
+  pointer-events: none !important;
+  cursor: wait !important;
+  position: relative;
+}
+

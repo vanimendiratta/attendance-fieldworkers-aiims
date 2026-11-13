@@ -30,7 +30,13 @@ function runMigrations() {
       const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
       
       const applyTransaction = db.transaction(() => {
-        db.exec(sql);
+        try {
+          db.exec(sql);
+        } catch (e) {
+          if (!e.message.includes('duplicate column name')) {
+            throw e;
+          }
+        }
         recordMigration.run(file);
       });
 

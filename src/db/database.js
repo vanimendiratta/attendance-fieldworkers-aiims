@@ -117,6 +117,83 @@ async function ensureSchema() {
         `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS is_regularized INTEGER DEFAULT 0`,
         `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS regularized_by TEXT`,
         `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS regularization_notes TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_photo_path TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_photo_size INTEGER`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_photo_width INTEGER`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_photo_height INTEGER`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_photo_mime TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_photo_format TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_photo_path TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_photo_size INTEGER`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_photo_width INTEGER`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_photo_height INTEGER`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_photo_mime TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_photo_format TEXT`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_checkin_photo_path ON attendance(checkin_photo_path)`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_checkout_photo_path ON attendance(checkout_photo_path)`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_storage_provider TEXT DEFAULT 'garage'`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkin_bucket_name TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_storage_provider TEXT DEFAULT 'garage'`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_bucket_name TEXT`,
+
+        // GPS Accuracy & Field Site Geofence Columns (Migration 010)
+        `ALTER TABLE employees ADD COLUMN IF NOT EXISTS assigned_site_id TEXT`,
+        `CREATE INDEX IF NOT EXISTS idx_employees_assigned_site ON employees (assigned_site_id)`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS field_site_id TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS field_site_distance NUMERIC(10, 2)`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS site_detection_result TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS location_provider TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_field_site_id TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_field_site_distance NUMERIC(10, 2)`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_site_detection_result TEXT`,
+        `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS checkout_location_provider TEXT`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_site_result ON attendance (site_detection_result)`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_field_site ON attendance (field_site_id)`,
+
+        // Dedicated attendance_photos ledger
+        `CREATE TABLE IF NOT EXISTS attendance_photos (
+          id TEXT PRIMARY KEY,
+          attendance_id TEXT NOT NULL,
+          employee_id TEXT NOT NULL,
+          employer_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          storage_provider TEXT NOT NULL DEFAULT 'garage',
+          bucket_name TEXT NOT NULL,
+          object_key TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          file_size_bytes INTEGER NOT NULL,
+          image_width INTEGER NOT NULL,
+          image_height INTEGER NOT NULL,
+          photo_hash TEXT NOT NULL,
+          uploaded_at TIMESTAMPTZ DEFAULT NOW(),
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_photos_att_id ON attendance_photos(attendance_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_photos_emp_id ON attendance_photos(employee_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_attendance_photos_key ON attendance_photos(object_key)`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_photos_event ON attendance_photos(attendance_id, event_type)`,
+
+        // System Backups Ledger
+        `CREATE TABLE IF NOT EXISTS system_backups (
+          id TEXT PRIMARY KEY,
+          backup_type TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          filepath TEXT NOT NULL,
+          file_size_bytes BIGINT NOT NULL,
+          checksum_sha256 TEXT NOT NULL,
+          encrypted BOOLEAN DEFAULT TRUE,
+          encryption_algorithm TEXT DEFAULT 'aes-256-gcm',
+          status TEXT NOT NULL DEFAULT 'COMPLETED',
+          verified BOOLEAN DEFAULT FALSE,
+          verification_tested_at TIMESTAMPTZ,
+          verification_details JSONB,
+          manifest JSONB,
+          error_message TEXT,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_system_backups_type ON system_backups(backup_type)`,
+        `CREATE INDEX IF NOT EXISTS idx_system_backups_created ON system_backups(created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_system_backups_verified ON system_backups(verified)`,
 
         // 3. Organization Holidays
         `CREATE TABLE IF NOT EXISTS organization_holidays (
@@ -218,7 +295,38 @@ async function ensureSchema() {
         // 10. Sessions Single Active User Index
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_single_active_user
          ON sessions (user_id, session_type)
-         WHERE is_revoked = 0`
+         WHERE is_revoked = 0`,
+
+        // 11. Sessions Revocation Reason (distinguish logout vs inactivity)
+        `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS revocation_reason VARCHAR(64) DEFAULT NULL`,
+        `CREATE INDEX IF NOT EXISTS idx_sessions_revocation_reason ON sessions (is_revoked, revocation_reason)`,
+
+        // 12. Admin Two-Factor Authentication (TOTP/RFC 6238)
+        `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT DEFAULT NULL`,
+        `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS totp_enabled INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT DEFAULT NULL`,
+        `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS totp_last_used_counter BIGINT DEFAULT NULL`,
+        `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS otp_failed_attempts INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS otp_lockout_until TEXT DEFAULT NULL`,
+        `CREATE TABLE IF NOT EXISTS admin_preauthchallenges (
+            id TEXT NOT NULL,
+            employer_id TEXT NOT NULL,
+            admin_username TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0,
+            client_ip TEXT,
+            CONSTRAINT admin_preauthchallenges_pkey PRIMARY KEY (id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_preauthchallenges_employer ON admin_preauthchallenges (employer_id, used)`,
+        `CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+            id TEXT NOT NULL,
+            employer_id TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            used_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT admin_recovery_codes_pkey PRIMARY KEY (id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_recovery_codes_employer ON admin_recovery_codes (employer_id)`
       ];
 
       for (const stmt of statements) {

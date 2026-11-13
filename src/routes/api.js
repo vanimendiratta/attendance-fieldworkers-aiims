@@ -3,8 +3,11 @@
 const express        = require('express');
 const router         = express.Router();
 const crypto         = require('crypto');
+const fs             = require('fs');
 const { query, initSeed } = require('../db/database');
 const attendanceService = require('../services/attendance_service');
+const imageStorageService = require('../services/image_storage_service');
+const garageStorage  = require('../services/garage_storage_service');
 const geoService     = require('../services/geo_service');
 const sqlSyncClient  = require('../services/sql_sync_client');
 const teamService    = require('../services/team_service');
@@ -15,8 +18,10 @@ const sessionService = require('../services/session_service');
 const storageService = require('../services/storage_service');
 const emailService   = require('../services/email_service');
 const geofenceService = require('../services/geofence_service');
+const fieldSiteService = require('../services/field_site_service');
 const hotelVerificationService = require('../services/hotel_verification_service');
 const csvService = require('../services/csv_service');
+const totpService = require('../services/totp_service');
 const {
   extractToken,
   requireAuthenticatedEmployee,
@@ -45,6 +50,17 @@ function handleApiError(res, req, err, defaultMsg = 'Internal server error') {
   return res.status(500).json({ success: false, error: safeMsg });
 }
 
+function sanitizeOrganization(org) {
+  if (!org || typeof org !== 'object') return null;
+  const {
+    admin_password: _pwd,
+    totp_secret_encrypted: _totpSec,
+    totp_pending_secret_encrypted: _totpPending,
+    ...safeOrg
+  } = org;
+  return safeOrg;
+}
+
 // ---------------------------------------------------------------------------
 // Health check endpoint
 // ---------------------------------------------------------------------------
@@ -67,6 +83,21 @@ router.get('/health', async (req, res) => {
       error: isProd ? 'Database service temporarily unavailable.' : err.message
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// CSRF Token Provider Endpoint
+// ---------------------------------------------------------------------------
+router.get('/csrf-token', (req, res) => {
+  const { generateCsrfToken } = require('../middleware/csrf_middleware');
+  const sessionId = req.session ? (req.session.id || req.session.user_id) : 'anon';
+  const token = generateCsrfToken(sessionId);
+  res.cookie('XSRF-TOKEN', token, {
+    sameSite: 'lax',
+    secure: isProductionEnvironment(),
+    httpOnly: false
+  });
+  res.json({ success: true, csrfToken: token });
 });
 
 function isDemoBypassAllowed() {
@@ -104,7 +135,7 @@ router.get('/organization', async (req, res) => {
     }
     const org    = result.rows[0];
     if (!org) return res.status(404).json({ error: 'Organization not found' });
-    const { admin_password, ...safeOrg } = org;
+    const safeOrg = sanitizeOrganization(org);
     res.json({ success: true, organization: safeOrg });
   } catch (err) { return handleApiError(res, req, err); }
 });
@@ -130,20 +161,66 @@ router.get('/organizations', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. Employee List (filtered by authenticated employer_id)
+// 3. Employee List (filtered by authenticated employer_id with server-side pagination & search)
 // ---------------------------------------------------------------------------
 router.get('/employees', requireAuthenticatedAdmin, async (req, res) => {
   try {
     const employerId = req.employerId;
-    const result = await query(
-      `SELECT e.id, e.employer_id, e.name, e.email, e.department, e.designation, e.is_admin, e.is_active,
-              e.team_id, e.state, e.district, COALESCE(t.name, 'Unassigned') AS team_name
-       FROM employees e
-       LEFT JOIN teams t ON e.team_id = t.id
-       WHERE e.employer_id = $1`,
-      [employerId]
-    );
-    res.json({ success: true, employees: result.rows });
+    const { page, limit, search, status } = req.query;
+
+    const params = [employerId];
+    let sql = `
+      SELECT e.id, e.employer_id, e.name, e.email, e.department, e.designation, e.is_admin, e.is_active,
+             e.team_id, e.state, e.district, COALESCE(t.name, 'Unassigned') AS team_name
+      FROM employees e
+      LEFT JOIN teams t ON e.team_id = t.id
+      WHERE e.employer_id = $1
+    `;
+
+    if (status === 'active') {
+      sql += ' AND e.is_active = 1';
+    } else if (status === 'inactive') {
+      sql += ' AND e.is_active = 0';
+    }
+
+    if (search && typeof search === 'string' && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      const n = params.length;
+      sql += ` AND (LOWER(e.name) LIKE $${n} OR LOWER(e.id) LIKE $${n} OR LOWER(e.email) LIKE $${n} OR LOWER(e.department) LIKE $${n})`;
+    }
+
+    // Determine total before pagination
+    const countRes = await query(`SELECT COUNT(*) as total FROM (${sql}) AS count_sub`, params);
+    const totalCount = parseInt(countRes.rows[0]?.total || 0, 10);
+
+    sql += ' ORDER BY e.name ASC';
+
+    const pageNum = parseInt(page, 10);
+    const limitNum = parseInt(limit, 10);
+    if (!isNaN(pageNum) && !isNaN(limitNum) && pageNum > 0 && limitNum > 0) {
+      const offset = (pageNum - 1) * limitNum;
+      params.push(limitNum);
+      sql += ` LIMIT $${params.length}`;
+      params.push(offset);
+      sql += ` OFFSET $${params.length}`;
+    }
+
+    const result = await query(sql, params);
+    const paginationMeta = (!isNaN(pageNum) && !isNaN(limitNum)) ? {
+      page: pageNum,
+      limit: limitNum,
+      total: totalCount,
+      totalPages: Math.ceil(totalCount / limitNum)
+    } : {
+      total: totalCount
+    };
+
+    res.json({
+      success: true,
+      employees: result.rows,
+      data: { employees: result.rows, pagination: paginationMeta },
+      pagination: paginationMeta
+    });
   } catch (err) { return handleApiError(res, req, err); }
 });
 
@@ -187,7 +264,7 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
   try {
     const employerId = req.employerId;
     const empId      = req.params.id;
-    const { name, department, designation, team_id, is_active } = req.body || {};
+    const { name, department, designation, team_id, is_active, password } = req.body || {};
 
     const empRes = await query(
       'SELECT * FROM employees WHERE id = $1 AND employer_id = $2',
@@ -203,6 +280,18 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
     const newDesig = designation !== undefined ? String(designation).trim() : current.designation;
     const newTeam = team_id !== undefined ? team_id : current.team_id;
     const newActive = is_active !== undefined ? (is_active ? 1 : 0) : current.is_active;
+
+    let newPasswordHash = current.password;
+    let passwordChanged = false;
+    if (password !== undefined && String(password).trim() !== '') {
+      const passwordStr = String(password).trim();
+      const policyCheck = authService.validatePasswordPolicy(passwordStr);
+      if (!policyCheck.valid) {
+        return res.status(400).json({ success: false, error: policyCheck.error });
+      }
+      newPasswordHash = authService.hashPassword(passwordStr);
+      passwordChanged = true;
+    }
 
     let newState = current.state;
     let newDistrict = current.district;
@@ -233,12 +322,36 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
 
     await query(
       `UPDATE employees
-       SET name = $1, department = $2, designation = $3, team_id = $4, is_active = $5, state = $6, district = $7, updated_at = $8
-       WHERE id = $9 AND employer_id = $10`,
-      [newName, newDept, newDesig, newTeam, newActive, newState, newDistrict, new Date().toISOString(), empId, employerId]
+       SET name = $1, department = $2, designation = $3, team_id = $4, is_active = $5, state = $6, district = $7, password = $8, updated_at = $9
+       WHERE id = $10 AND employer_id = $11`,
+      [newName, newDept, newDesig, newTeam, newActive, newState, newDistrict, newPasswordHash, new Date().toISOString(), empId, employerId]
     );
 
-    res.json({ success: true, message: 'Employee profile updated successfully.' });
+    if (passwordChanged) {
+      // Revoke any active sessions so employee must re-authenticate with the new password
+      await query(`UPDATE sessions SET is_revoked = 1 WHERE user_id = $1 AND session_type = 'employee'`, [empId]).catch(() => {});
+
+      // Sync updated password to EMS SQLite users table if user exists there
+      try {
+        const emsDb = require('../../ems/server/database/db');
+        const bcrypt = require('bcryptjs');
+        emsDb.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE employee_id = ?').run(
+          bcrypt.hashSync(String(password).trim(), 10),
+          empId
+        );
+      } catch (emsErr) {
+        // Non-blocking if EMS SQLite is not initialized or user not registered in EMS
+      }
+
+      const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+      const userAgent = req.headers['user-agent'] || 'Unknown';
+      attendanceService.logAudit('ADMIN_PASSWORD_RESET', empId, employerId, 'EMPLOYEE_PASSWORD_RESET', 'SUCCESS', { employee_name: newName }, clientIp, userAgent);
+    }
+
+    res.json({
+      success: true,
+      message: passwordChanged ? 'Employee profile and password updated successfully.' : 'Employee profile updated successfully.'
+    });
   } catch (err) { return handleApiError(res, req, err); }
 });
 
@@ -382,6 +495,14 @@ function validateDateOfBirth(dob) {
 
   if (parsedDate > todayUtc) {
     return { valid: false, error: 'Date of Birth cannot be in the future.' };
+  }
+
+  // Minimum workforce age requirement (18 years)
+  let age = now.getFullYear() - year;
+  const m = now.getMonth() - (month - 1);
+  if (m < 0 || (m === 0 && now.getDate() < day)) age--;
+  if (age < 18) {
+    return { valid: false, error: 'Employee must be at least 18 years of age.' };
   }
 
   return {
@@ -817,7 +938,7 @@ router.get('/auth/demo-face-credentials', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. Employer / Admin Login
+// 5. Employer / Admin Login & Two-Factor Authentication (TOTP/RFC 6238)
 // ---------------------------------------------------------------------------
 router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.loginRateLimiter, 'Employer Login'), async (req, res) => {
   try {
@@ -846,6 +967,35 @@ router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.
       return res.status(401).json({ success: false, error: 'Invalid Employer Admin credentials.' });
     }
 
+    // Check account lockout
+    if (employer.otp_lockout_until && new Date(employer.otp_lockout_until) > new Date()) {
+      const remainingMs = new Date(employer.otp_lockout_until) - new Date();
+      const remainingMins = Math.max(1, Math.ceil(remainingMs / 60000));
+      return res.status(429).json({
+        success: false,
+        code: 'OTP_LOCKED_OUT',
+        error: `Account is temporarily locked due to repeated failed OTP attempts. Try again in ${remainingMins} minute(s).`
+      });
+    }
+
+    // If 2FA is enabled for this admin, generate pre-auth challenge and require OTP
+    if (employer.totp_enabled === 1 || employer.totp_enabled === true) {
+      const challengeToken = crypto.randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString(); // 5 minutes TTL
+      await query(
+        'INSERT INTO admin_preauthchallenges (id, employer_id, admin_username, expires_at, used, client_ip) VALUES ($1, $2, $3, $4, 0, $5)',
+        [challengeToken, employer.id, employer.admin_username, expiresAt, clientIp]
+      );
+      attendanceService.logAudit('ADMIN_2FA_CHALLENGE_ISSUED', null, employer.id, 'EMPLOYER_LOGIN', 'PENDING_2FA', { admin_username }, clientIp, userAgent);
+      return res.json({
+        success: true,
+        requires_2fa: true,
+        challenge_token: challengeToken,
+        message: 'Two-factor authentication code required.'
+      });
+    }
+
+    // Unenrolled admin: create full session directly (backward compatibility)
     attendanceService.logAudit('ADMIN_LOGIN_SUCCESS', null, employer_id, 'EMPLOYER_LOGIN', 'SUCCESS', { admin_username }, clientIp, userAgent);
 
     // Single-Active-Session Policy: reject admin login if an active admin session already exists.
@@ -863,7 +1013,7 @@ router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.
     });
 
     res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
-    const { admin_password: _, ...safeEmployer } = employer;
+    const safeEmployer = sanitizeOrganization(employer);
     res.json({
       success: true, token: session.token,
       message: `Authenticated as Employer Administrator for ${employer.name}`,
@@ -871,6 +1021,517 @@ router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.
       admin_session: { token: session.token, employer_id: employer.id, admin_username: employer.admin_username, authenticated_at: new Date().toISOString() }
     });
   } catch (err) { return handleApiError(res, req, err); }
+});
+
+router.post('/auth/employer/verify-otp', authService.rateLimitMiddleware(authService.loginRateLimiter, 'Employer OTP Verification'), async (req, res) => {
+  try {
+    const { challenge_token, otp } = req.body || {};
+    const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+
+    if (!challenge_token || !otp) {
+      return res.status(400).json({ success: false, error: 'Challenge token and 6-digit OTP code are required.' });
+    }
+
+    const cleanOtp = String(otp).trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ success: false, error: 'Invalid verification code format. Must be a 6-digit number.' });
+    }
+
+    const challengeRes = await query(
+      'SELECT * FROM admin_preauthchallenges WHERE id = $1 AND used = 0',
+      [challenge_token]
+    );
+    const challenge = challengeRes.rows[0];
+    if (!challenge) {
+      return res.status(401).json({ success: false, error: 'Invalid or expired pre-authentication challenge. Please log in again.' });
+    }
+
+    // Check expiration (5 minutes)
+    if (new Date(challenge.expires_at) < new Date()) {
+      await query('UPDATE admin_preauthchallenges SET used = 1 WHERE id = $1', [challenge_token]);
+      return res.status(401).json({ success: false, error: 'Pre-authentication challenge has expired. Please sign in again.' });
+    }
+
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [challenge.employer_id]);
+    const employer = orgRes.rows[0];
+    if (!employer) {
+      return res.status(401).json({ success: false, error: 'Employer organization not found.' });
+    }
+
+    // Check account lockout
+    if (employer.otp_lockout_until && new Date(employer.otp_lockout_until) > new Date()) {
+      const remainingMs = new Date(employer.otp_lockout_until) - new Date();
+      const remainingMins = Math.max(1, Math.ceil(remainingMs / 60000));
+      return res.status(429).json({
+        success: false,
+        code: 'OTP_LOCKED_OUT',
+        error: `Account is temporarily locked due to repeated failed OTP attempts. Try again in ${remainingMins} minute(s).`
+      });
+    }
+
+    if (!employer.totp_secret_encrypted) {
+      return res.status(400).json({ success: false, error: 'Two-factor authentication is not configured for this account.' });
+    }
+
+    let plainSecret;
+    try {
+      plainSecret = totpService.decryptSecret(employer.totp_secret_encrypted);
+    } catch (decryptErr) {
+      console.error('[2FA] Failed to decrypt TOTP secret:', decryptErr.message);
+      return res.status(500).json({ success: false, error: 'Internal error verifying 2FA configuration.' });
+    }
+
+    // Allow clock override from header in test environment
+    const testTimeSec = (process.env.NODE_ENV !== 'production' && req.headers['x-test-current-time'])
+      ? Math.floor(new Date(req.headers['x-test-current-time']).getTime() / 1000)
+      : undefined;
+
+    const verification = totpService.verifyTotp(
+      plainSecret,
+      cleanOtp,
+      employer.totp_last_used_counter,
+      1,
+      testTimeSec
+    );
+
+    if (!verification.valid) {
+      const failedAttempts = (employer.otp_failed_attempts || 0) + 1;
+      let lockoutUntil = null;
+      if (failedAttempts >= 5) {
+        lockoutUntil = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        await query(
+          'UPDATE organizations SET otp_failed_attempts = $1, otp_lockout_until = $2 WHERE id = $3',
+          [failedAttempts, lockoutUntil, employer.id]
+        );
+        attendanceService.logAudit('ADMIN_2FA_LOCKOUT', null, employer.id, 'VERIFY_OTP', 'LOCKED_OUT', { failedAttempts }, clientIp, userAgent);
+        return res.status(429).json({
+          success: false,
+          code: 'OTP_LOCKED_OUT',
+          error: 'Too many failed OTP attempts. Account is locked for 10 minutes.'
+        });
+      }
+
+      await query(
+        'UPDATE organizations SET otp_failed_attempts = $1 WHERE id = $2',
+        [failedAttempts, employer.id]
+      );
+      attendanceService.logAudit('ADMIN_2FA_FAILED', null, employer.id, 'VERIFY_OTP', 'FAILED', { failedAttempts, remainingAttempts: 5 - failedAttempts }, clientIp, userAgent);
+      return res.status(401).json({
+        success: false,
+        error: `Invalid verification code. ${5 - failedAttempts} attempt(s) remaining before lockout.`
+      });
+    }
+
+    // OTP is valid! Mark challenge as used
+    await query('UPDATE admin_preauthchallenges SET used = 1 WHERE id = $1', [challenge_token]);
+
+    // Reset failed attempts, clear lockout, update last used counter
+    await query(
+      'UPDATE organizations SET otp_failed_attempts = 0, otp_lockout_until = NULL, totp_last_used_counter = $1 WHERE id = $2',
+      [verification.counter ? verification.counter.toString() : null, employer.id]
+    );
+
+    attendanceService.logAudit('ADMIN_2FA_SUCCESS', null, employer.id, 'VERIFY_OTP', 'SUCCESS', { admin_username: employer.admin_username }, clientIp, userAgent);
+
+    // Single-Active-Session check
+    const existingAdminSession = await sessionService.getActiveSessionForUser(employer.admin_username, 'admin');
+    if (existingAdminSession) {
+      return res.status(409).json({
+        success: false,
+        code: 'ACTIVE_SESSION_EXISTS',
+        error: 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
+      });
+    }
+
+    // Create session
+    const session = await sessionService.createSession({
+      sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
+    });
+
+    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    const safeEmployer = sanitizeOrganization(employer);
+    return res.json({
+      success: true,
+      token: session.token,
+      message: `Authenticated as Employer Administrator for ${employer.name}`,
+      employer: safeEmployer,
+      admin_session: {
+        token: session.token,
+        employer_id: employer.id,
+        admin_username: employer.admin_username,
+        authenticated_at: new Date().toISOString()
+      }
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.post('/auth/employer/use-recovery-code', authService.rateLimitMiddleware(authService.loginRateLimiter, 'Employer Recovery Code'), async (req, res) => {
+  try {
+    const { challenge_token, recovery_code } = req.body || {};
+    const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+
+    if (!challenge_token || !recovery_code) {
+      return res.status(400).json({ success: false, error: 'Challenge token and recovery code are required.' });
+    }
+
+    const cleanCode = String(recovery_code).trim().toUpperCase();
+
+    const challengeRes = await query(
+      'SELECT * FROM admin_preauthchallenges WHERE id = $1 AND used = 0',
+      [challenge_token]
+    );
+    const challenge = challengeRes.rows[0];
+    if (!challenge) {
+      return res.status(401).json({ success: false, error: 'Invalid or expired pre-authentication challenge. Please log in again.' });
+    }
+
+    if (new Date(challenge.expires_at) < new Date()) {
+      await query('UPDATE admin_preauthchallenges SET used = 1 WHERE id = $1', [challenge_token]);
+      return res.status(401).json({ success: false, error: 'Pre-authentication challenge has expired. Please sign in again.' });
+    }
+
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [challenge.employer_id]);
+    const employer = orgRes.rows[0];
+    if (!employer) {
+      return res.status(401).json({ success: false, error: 'Employer organization not found.' });
+    }
+
+    // Check account lockout
+    if (employer.otp_lockout_until && new Date(employer.otp_lockout_until) > new Date()) {
+      const remainingMs = new Date(employer.otp_lockout_until) - new Date();
+      const remainingMins = Math.max(1, Math.ceil(remainingMs / 60000));
+      return res.status(429).json({
+        success: false,
+        code: 'OTP_LOCKED_OUT',
+        error: `Account is temporarily locked. Try again in ${remainingMins} minute(s).`
+      });
+    }
+
+    // Look up unused recovery codes for this employer
+    const codesRes = await query(
+      'SELECT * FROM admin_recovery_codes WHERE employer_id = $1 AND used_at IS NULL',
+      [employer.id]
+    );
+
+    let matchedCodeRow = null;
+    for (const row of codesRes.rows) {
+      if (totpService.verifyRecoveryCode(cleanCode, row.code_hash)) {
+        matchedCodeRow = row;
+        break;
+      }
+    }
+
+    if (!matchedCodeRow) {
+      const failedAttempts = (employer.otp_failed_attempts || 0) + 1;
+      let lockoutUntil = null;
+      if (failedAttempts >= 5) {
+        lockoutUntil = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        await query(
+          'UPDATE organizations SET otp_failed_attempts = $1, otp_lockout_until = $2 WHERE id = $3',
+          [failedAttempts, lockoutUntil, employer.id]
+        );
+        attendanceService.logAudit('ADMIN_RECOVERY_CODE_LOCKOUT', null, employer.id, 'RECOVERY_CODE', 'LOCKED_OUT', { failedAttempts }, clientIp, userAgent);
+        return res.status(429).json({
+          success: false,
+          code: 'OTP_LOCKED_OUT',
+          error: 'Too many failed attempts. Account is locked for 10 minutes.'
+        });
+      }
+
+      await query(
+        'UPDATE organizations SET otp_failed_attempts = $1 WHERE id = $2',
+        [failedAttempts, employer.id]
+      );
+      attendanceService.logAudit('ADMIN_RECOVERY_CODE_FAILED', null, employer.id, 'RECOVERY_CODE', 'FAILED', { failedAttempts }, clientIp, userAgent);
+      return res.status(401).json({ success: false, error: 'Invalid recovery code.' });
+    }
+
+    // Code is valid: mark code as used immediately
+    await query(
+      'UPDATE admin_recovery_codes SET used_at = CURRENT_TIMESTAMP WHERE id = $1',
+      [matchedCodeRow.id]
+    );
+    // Mark challenge as used
+    await query('UPDATE admin_preauthchallenges SET used = 1 WHERE id = $1', [challenge_token]);
+
+    // Reset failed attempts & lockout
+    await query(
+      'UPDATE organizations SET otp_failed_attempts = 0, otp_lockout_until = NULL WHERE id = $1',
+      [employer.id]
+    );
+
+    attendanceService.logAudit('ADMIN_RECOVERY_CODE_SUCCESS', null, employer.id, 'RECOVERY_CODE', 'SUCCESS', { admin_username: employer.admin_username, codeId: matchedCodeRow.id }, clientIp, userAgent);
+
+    // Single-Active-Session check
+    const existingAdminSession = await sessionService.getActiveSessionForUser(employer.admin_username, 'admin');
+    if (existingAdminSession) {
+      return res.status(409).json({
+        success: false,
+        code: 'ACTIVE_SESSION_EXISTS',
+        error: 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
+      });
+    }
+
+    const session = await sessionService.createSession({
+      sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
+    });
+
+    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    const safeEmployer = sanitizeOrganization(employer);
+    return res.json({
+      success: true,
+      token: session.token,
+      message: `Authenticated using recovery code for ${employer.name}`,
+      employer: safeEmployer,
+      admin_session: {
+        token: session.token,
+        employer_id: employer.id,
+        admin_username: employer.admin_username,
+        authenticated_at: new Date().toISOString()
+      }
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin 2FA Management Endpoints (requireAuthenticatedAdmin)
+// ---------------------------------------------------------------------------
+
+router.get('/admin/2fa/status', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [req.employerId]);
+    const employer = orgRes.rows[0];
+    if (!employer) return res.status(404).json({ success: false, error: 'Organization not found.' });
+
+    const codesCountRes = await query(
+      'SELECT count(*) as count FROM admin_recovery_codes WHERE employer_id = $1 AND used_at IS NULL',
+      [req.employerId]
+    );
+    const remainingCodes = parseInt(codesCountRes.rows[0]?.count || '0', 10);
+
+    return res.json({
+      success: true,
+      totp_enabled: Boolean(employer.totp_enabled),
+      has_pending_setup: Boolean(employer.totp_pending_secret_encrypted),
+      remaining_recovery_codes: remainingCodes
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.post('/admin/2fa/setup-begin', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [req.employerId]);
+    const employer = orgRes.rows[0];
+    if (!employer) return res.status(404).json({ success: false, error: 'Organization not found.' });
+
+    const { plainSecret, encryptedSecret } = totpService.generateTotpSecret();
+
+    // Store encrypted pending secret
+    await query(
+      'UPDATE organizations SET totp_pending_secret_encrypted = $1 WHERE id = $2',
+      [encryptedSecret, employer.id]
+    );
+
+    const provisioningUri = totpService.generateProvisioningUri(
+      plainSecret,
+      'AIIMS CDER',
+      employer.admin_username || employer.name
+    );
+
+    return res.json({
+      success: true,
+      secret: plainSecret,
+      provisioning_uri: provisioningUri,
+      message: 'Scan the QR code or enter the key into your authenticator app, then confirm with a 6-digit code.'
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.post('/admin/2fa/setup-confirm', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { otp } = req.body || {};
+    const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+
+    if (!otp || !/^\d{6}$/.test(String(otp).trim())) {
+      return res.status(400).json({ success: false, error: 'A valid 6-digit verification code is required.' });
+    }
+
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [req.employerId]);
+    const employer = orgRes.rows[0];
+    if (!employer || !employer.totp_pending_secret_encrypted) {
+      return res.status(400).json({ success: false, error: 'No 2FA setup in progress. Please start setup first.' });
+    }
+
+    const plainSecret = totpService.decryptSecret(employer.totp_pending_secret_encrypted);
+
+    const testTimeSec = (process.env.NODE_ENV !== 'production' && req.headers['x-test-current-time'])
+      ? Math.floor(new Date(req.headers['x-test-current-time']).getTime() / 1000)
+      : undefined;
+
+    const verification = totpService.verifyTotp(plainSecret, String(otp).trim(), null, 1, testTimeSec);
+    if (!verification.valid) {
+      return res.status(400).json({ success: false, error: 'Invalid verification code. Please check your authenticator app.' });
+    }
+
+    // Generate 8 backup recovery codes
+    const plainRecoveryCodes = totpService.generateRecoveryCodes(8);
+
+    // Delete any previous recovery codes for this employer
+    await query('DELETE FROM admin_recovery_codes WHERE employer_id = $1', [employer.id]);
+
+    // Insert new hashed recovery codes
+    for (const code of plainRecoveryCodes) {
+      const codeId = crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex');
+      const hash = totpService.hashRecoveryCode(code);
+      await query(
+        'INSERT INTO admin_recovery_codes (id, employer_id, code_hash, created_at) VALUES ($1, $2, $3, CURRENT_TIMESTAMP)',
+        [codeId, employer.id, hash]
+      );
+    }
+
+    // Promote pending secret to active secret and enable 2FA
+    await query(
+      `UPDATE organizations
+       SET totp_secret_encrypted = totp_pending_secret_encrypted,
+           totp_pending_secret_encrypted = NULL,
+           totp_enabled = 1,
+           totp_last_used_counter = $1,
+           otp_failed_attempts = 0,
+           otp_lockout_until = NULL
+       WHERE id = $2`,
+      [verification.counter ? verification.counter.toString() : null, employer.id]
+    );
+
+    attendanceService.logAudit('ADMIN_2FA_ENABLED', null, employer.id, 'SETUP_CONFIRM', 'SUCCESS', { admin_username: employer.admin_username }, clientIp, userAgent);
+
+    return res.json({
+      success: true,
+      message: 'Two-factor authentication enabled successfully.',
+      recovery_codes: plainRecoveryCodes
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.post('/admin/2fa/disable', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { password, otp } = req.body || {};
+    const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+
+    if (!password) {
+      return res.status(400).json({ success: false, error: 'Administrator password is required to disable 2FA.' });
+    }
+
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [req.employerId]);
+    const employer = orgRes.rows[0];
+    if (!employer) return res.status(404).json({ success: false, error: 'Organization not found.' });
+
+    const passwordMatch = authService.verifyPassword(String(password), employer.admin_password);
+    if (!passwordMatch) {
+      return res.status(401).json({ success: false, error: 'Invalid administrator password.' });
+    }
+
+    // If 2FA was enabled and OTP provided, verify OTP
+    if (employer.totp_enabled && otp && employer.totp_secret_encrypted) {
+      const plainSecret = totpService.decryptSecret(employer.totp_secret_encrypted);
+      const testTimeSec = (process.env.NODE_ENV !== 'production' && req.headers['x-test-current-time'])
+        ? Math.floor(new Date(req.headers['x-test-current-time']).getTime() / 1000)
+        : undefined;
+      const verification = totpService.verifyTotp(plainSecret, String(otp).trim(), null, 1, testTimeSec);
+      if (!verification.valid) {
+        return res.status(400).json({ success: false, error: 'Invalid verification code.' });
+      }
+    }
+
+    // Disable 2FA
+    await query(
+      `UPDATE organizations
+       SET totp_enabled = 0,
+           totp_secret_encrypted = NULL,
+           totp_pending_secret_encrypted = NULL,
+           totp_last_used_counter = NULL,
+           otp_failed_attempts = 0,
+           otp_lockout_until = NULL
+       WHERE id = $1`,
+      [employer.id]
+    );
+
+    // Invalidate recovery codes
+    await query('DELETE FROM admin_recovery_codes WHERE employer_id = $1', [employer.id]);
+
+    attendanceService.logAudit('ADMIN_2FA_DISABLED', null, employer.id, 'DISABLE_2FA', 'SUCCESS', { admin_username: employer.admin_username }, clientIp, userAgent);
+
+    return res.json({
+      success: true,
+      message: 'Two-factor authentication disabled.'
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.post('/admin/2fa/regenerate-recovery-codes', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { otp } = req.body || {};
+    const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+
+    const orgRes = await query('SELECT * FROM organizations WHERE id = $1', [req.employerId]);
+    const employer = orgRes.rows[0];
+    if (!employer || !employer.totp_enabled || !employer.totp_secret_encrypted) {
+      return res.status(400).json({ success: false, error: '2FA is not enabled for this organization.' });
+    }
+
+    if (!otp || !/^\d{6}$/.test(String(otp).trim())) {
+      return res.status(400).json({ success: false, error: 'Current 6-digit verification code is required.' });
+    }
+
+    const plainSecret = totpService.decryptSecret(employer.totp_secret_encrypted);
+    const testTimeSec = (process.env.NODE_ENV !== 'production' && req.headers['x-test-current-time'])
+      ? Math.floor(new Date(req.headers['x-test-current-time']).getTime() / 1000)
+      : undefined;
+    const verification = totpService.verifyTotp(plainSecret, String(otp).trim(), null, 1, testTimeSec);
+    if (!verification.valid) {
+      return res.status(400).json({ success: false, error: 'Invalid verification code.' });
+    }
+
+    // Invalidate old codes
+    await query('DELETE FROM admin_recovery_codes WHERE employer_id = $1', [employer.id]);
+
+    // Generate new codes
+    const plainRecoveryCodes = totpService.generateRecoveryCodes(8);
+    for (const code of plainRecoveryCodes) {
+      const codeId = crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex');
+      const hash = totpService.hashRecoveryCode(code);
+      await query(
+        'INSERT INTO admin_recovery_codes (id, employer_id, code_hash, created_at) VALUES ($1, $2, $3, CURRENT_TIMESTAMP)',
+        [codeId, employer.id, hash]
+      );
+    }
+
+    attendanceService.logAudit('ADMIN_RECOVERY_CODES_REGENERATED', null, employer.id, 'REGENERATE_CODES', 'SUCCESS', { admin_username: employer.admin_username }, clientIp, userAgent);
+
+    return res.json({
+      success: true,
+      message: 'New recovery codes generated. Previous codes have been invalidated.',
+      recovery_codes: plainRecoveryCodes
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -884,18 +1545,20 @@ router.post('/auth/logout', async (req, res) => {
 
     let employeeId = null, employerId = null;
     if (token) {
-      const session = await sessionService.getSession(token, { touch: false });
-      if (session) {
-        employeeId = session.session_type === 'employee' ? session.user_id : null;
-        employerId = session.employer_id;
+      const existing = await sessionService.lookupSession(token);
+      if (existing) {
+        employeeId = existing.session_type === 'employee' ? existing.user_id : null;
+        employerId = existing.employer_id;
       }
-      await sessionService.revokeSession(token);
+      await sessionService.revokeSession(token, 'LOGOUT');
     }
 
-    attendanceService.logAudit('USER_LOGOUT', employeeId || null, employerId || null, 'LOGOUT', 'SUCCESS', {}, clientIp, userAgent);
+    if (employeeId || employerId) {
+      attendanceService.logAudit('USER_LOGOUT', employeeId || null, employerId || null, 'LOGOUT', 'SUCCESS', {}, clientIp, userAgent);
+    }
     res.setHeader('Set-Cookie', 'attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
-    res.json({ success: true, message: 'Logged out successfully.' });
+    res.json({ success: true, message: 'Logged out successfully.', code: 'LOGOUT_SUCCESS' });
   } catch (err) { res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message }); }
 });
 
@@ -906,7 +1569,8 @@ router.get('/auth/session/status', requireAuthenticatedUser, (req, res) => {
     sessionType: req.userType,
     userId: req.session.user_id,
     expiresAt: req.session.expires_at,
-    lastActivity: req.session.last_activity
+    lastActivity: req.session.last_activity,
+    code: 'SESSION_VALID'
   });
 });
 
@@ -973,15 +1637,36 @@ router.post('/attendance/check-in', requireAuthenticatedEmployee, async (req, re
     } = req.body;
 
     if (!photo) return res.status(400).json({ success: false, error: 'Real-time live camera photo is required. Gallery uploads are disabled.' });
-    if (latitude === undefined || longitude === undefined || accuracy === undefined) {
+    if (latitude === undefined || longitude === undefined || accuracy === undefined || latitude === null || longitude === null || accuracy === null) {
       return res.status(400).json({ success: false, error: 'Real-time device geolocation (latitude, longitude, accuracy) is required.' });
+    }
+
+    const numLat = parseFloat(latitude);
+    const numLng = parseFloat(longitude);
+    const numAcc = parseFloat(accuracy);
+
+    if (isNaN(numLat) || isNaN(numLng) || numLat < -90 || numLat > 90 || numLng < -180 || numLng > 180) {
+      return res.status(400).json({ success: false, error: 'Valid geographic coordinates (-90 to 90 lat, -180 to 180 lng) are required.' });
+    }
+    if (isNaN(numAcc) || numAcc <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid positive GPS accuracy in meters is required.' });
+    }
+    if (client_timestamp) {
+      const tMs = new Date(client_timestamp).getTime();
+      if (isNaN(tMs)) {
+        return res.status(400).json({ success: false, error: 'Malformed client timestamp.' });
+      }
+      const ageMs = Date.now() - tMs;
+      if (ageMs > 15 * 60 * 1000) {
+        return res.status(400).json({ success: false, error: 'GPS location timestamp is stale (captured more than 15 minutes ago). Please acquire a fresh GPS fix.' });
+      }
     }
 
     const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
     const userAgent = req.headers['user-agent'] || 'Unknown';
 
     const result = await attendanceService.processCheckIn({
-      employee, photoData: photo, latitude, longitude, accuracy,
+      employee, photoData: photo, latitude: numLat, longitude: numLng, accuracy: numAcc,
       clientTimestamp: client_timestamp, idempotencyKey: idempotency_key,
       workMode: work_mode || 'FIELD_WORK', fieldSiteNotes: field_site_notes || null,
       teamId: team_id || null, state: state || null, district: district || null,
@@ -990,6 +1675,7 @@ router.post('/attendance/check-in', requireAuthenticatedEmployee, async (req, re
       hotelName: hotel_name || null,
       hotelRoom: hotel_room || null,
       hotelPhone: hotel_phone || null,
+      locationProvider: req.body.location_provider || 'browser_geolocation',
       clientIp, userAgent
     });
     res.json({ success: true, ...result });
@@ -1025,6 +1711,38 @@ router.get('/location/preview', async (req, res) => {
     });
   } catch (err) {
     return handleApiError(res, req, err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 8b-2. Real-Time Field-Site Detection Preview
+// ---------------------------------------------------------------------------
+router.post('/location/detect-site', requireAuthenticatedEmployee, async (req, res) => {
+  try {
+    const employee = req.employee;
+    const { latitude, longitude, accuracy, timestamp, work_mode } = req.body || {};
+
+    if (latitude === undefined || longitude === undefined) {
+      return res.status(400).json({ success: false, error: 'Latitude and longitude coordinates are required.' });
+    }
+
+    const result = await fieldSiteService.detectFieldSite({
+      latitude,
+      longitude,
+      accuracy: accuracy !== undefined ? accuracy : 20.0,
+      timestamp: timestamp || new Date().toISOString(),
+      employerId: employee.employer_id,
+      employeeId: employee.id,
+      assignedSiteId: employee.assigned_site_id || null,
+      workMode: work_mode || 'FIELD_WORK'
+    });
+
+    res.json({
+      success: true,
+      ...result
+    });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to detect field site.');
   }
 });
 
@@ -1377,17 +2095,41 @@ router.post('/attendance/break/end', requireAuthenticatedEmployee, async (req, r
 // ---------------------------------------------------------------------------
 router.post('/attendance/check-out', requireAuthenticatedEmployee, async (req, res) => {
   try {
-    const { photo, latitude, longitude, accuracy, client_timestamp, address } = req.body;
+    const { photo, latitude, longitude, accuracy, client_timestamp, address, location_provider } = req.body;
     if (!photo) return res.status(400).json({ success: false, error: 'Real-time live camera photo is required for checkout.' });
-    if (latitude === undefined || longitude === undefined || accuracy === undefined) {
+    if (latitude === undefined || longitude === undefined || accuracy === undefined || latitude === null || longitude === null || accuracy === null) {
       return res.status(400).json({ success: false, error: 'Real-time device geolocation (latitude, longitude, accuracy) is required.' });
     }
+
+    const numLat = parseFloat(latitude);
+    const numLng = parseFloat(longitude);
+    const numAcc = parseFloat(accuracy);
+
+    if (isNaN(numLat) || isNaN(numLng) || numLat < -90 || numLat > 90 || numLng < -180 || numLng > 180) {
+      return res.status(400).json({ success: false, error: 'Valid geographic coordinates (-90 to 90 lat, -180 to 180 lng) are required.' });
+    }
+    if (isNaN(numAcc) || numAcc <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid positive GPS accuracy in meters is required.' });
+    }
+    if (client_timestamp) {
+      const tMs = new Date(client_timestamp).getTime();
+      if (isNaN(tMs)) {
+        return res.status(400).json({ success: false, error: 'Malformed client timestamp.' });
+      }
+      const ageMs = Date.now() - tMs;
+      if (ageMs > 15 * 60 * 1000) {
+        return res.status(400).json({ success: false, error: 'GPS location timestamp is stale (captured more than 15 minutes ago). Please acquire a fresh GPS fix.' });
+      }
+    }
+
     const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
     const userAgent = req.headers['user-agent'] || 'Unknown';
 
     const result = await attendanceService.processCheckOut({
-      employee: req.employee, photoData: photo, latitude, longitude, accuracy,
-      clientTimestamp: client_timestamp, clientAddress: address, clientIp, userAgent
+      employee: req.employee, photoData: photo, latitude: numLat, longitude: numLng, accuracy: numAcc,
+      clientTimestamp: client_timestamp, clientAddress: address,
+      locationProvider: location_provider || 'browser_geolocation',
+      clientIp, userAgent
     });
     res.json({ success: true, ...result });
   } catch (err) { res.status(400).json({ success: false, error: err.message }); }
@@ -1419,7 +2161,7 @@ async function getOrganizationHolidaysMap(employerId) {
 // ---------------------------------------------------------------------------
 // Attendance record helper (for admin routes)
 // ---------------------------------------------------------------------------
-async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode, status, state, district, team_id, search }) {
+async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode, status, state, district, team_id, search, page, limit }) {
   const params = [employerId];
   let sql = `
     SELECT a.*, e.name AS employee_name, e.department, e.designation, e.email,
@@ -1515,11 +2257,26 @@ async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode
     r.shift_target_hours = shiftTargetHours;
   }
 
-  if (status === 'HOLIDAY_DUTY') {
-    return rows.filter(r => r.is_holiday_work);
+  const finalRows = (status === 'HOLIDAY_DUTY') ? rows.filter(r => r.is_holiday_work) : rows;
+
+  const pageNum = parseInt(page, 10);
+  const limitNum = parseInt(limit, 10);
+  if (!isNaN(pageNum) && !isNaN(limitNum) && pageNum > 0 && limitNum > 0) {
+    const totalCount = finalRows.length;
+    const offset = (pageNum - 1) * limitNum;
+    const paginatedRows = finalRows.slice(offset, offset + limitNum);
+    return {
+      records: paginatedRows,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total: totalCount,
+        totalPages: Math.ceil(totalCount / limitNum)
+      }
+    };
   }
 
-  return rows;
+  return finalRows;
 }
 
 // ---------------------------------------------------------------------------
@@ -1591,13 +2348,21 @@ function generateAttendanceCsv(records) {
 }
 
 // ---------------------------------------------------------------------------
-// 12. Admin: Attendance List
+// 12. Admin: Attendance List (with server-side pagination)
 // ---------------------------------------------------------------------------
 router.get('/admin/attendance', requireAuthenticatedAdmin, async (req, res) => {
   try {
-    const { employee_id, work_mode, status, state, district, team_id, search } = req.query;
-    const records = await getFilteredAttendanceRecords({ employerId: req.employerId, employee_id, work_mode, status, state, district, team_id, search });
-    res.json({ success: true, employer_id: req.employerId, records });
+    const { employee_id, work_mode, status, state, district, team_id, search, page, limit } = req.query;
+    const result = await getFilteredAttendanceRecords({ employerId: req.employerId, employee_id, work_mode, status, state, district, team_id, search, page, limit });
+    const records = Array.isArray(result) ? result : result.records;
+    const pagination = (!Array.isArray(result) && result.pagination) ? result.pagination : { total: records.length };
+    res.json({
+      success: true,
+      employer_id: req.employerId,
+      records,
+      data: { records, pagination },
+      pagination
+    });
   } catch (err) { res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message }); }
 });
 
@@ -1740,7 +2505,65 @@ router.get('/cron/daily-attendance-backup', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// 12d. Cumulative Individual Timesheet Helper & CSV Generator
+// 12d. Admin: Automated Daily & Weekly System Backup Management
+// ---------------------------------------------------------------------------
+router.get('/admin/backups', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const backupService = require('../services/backup_service');
+    const backups = await backupService.listBackups();
+    res.json({ success: true, backups, data: { backups } });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.post('/admin/backups/trigger', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const backupService = require('../services/backup_service');
+    const { type = 'daily' } = req.body || {};
+    if (!['daily', 'weekly', 'manual'].includes(type)) {
+      return res.status(400).json({ success: false, error: "type must be 'daily', 'weekly', or 'manual'" });
+    }
+
+    const backupResult = await backupService.createBackup({ type, testRestore: true });
+    res.json({
+      success: true,
+      message: `${type.toUpperCase()} backup package generated and verified successfully.`,
+      backup: backupResult,
+      data: { backup: backupResult }
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+router.get('/admin/backups/download/:id', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const backupService = require('../services/backup_service');
+    const backupId = req.params.id;
+    const backup = await backupService.getBackupById(backupId);
+
+    if (!backup || !backup.filepath || !fs.existsSync(backup.filepath)) {
+      return res.status(404).json({ success: false, error: 'Backup archive not found.' });
+    }
+
+    const stat = fs.statSync(backup.filepath);
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${backup.filename}"`);
+    res.setHeader('Content-Length', stat.size);
+    if (backup.checksum_sha256) {
+      res.setHeader('X-Backup-Checksum-SHA256', backup.checksum_sha256);
+    }
+
+    const fileStream = fs.createReadStream(backup.filepath);
+    fileStream.pipe(res);
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 12e. Cumulative Individual Timesheet Helper & CSV Generator
 // ---------------------------------------------------------------------------
 function formatSecToHhMm(totalSec) {
   if (totalSec == null || isNaN(totalSec) || totalSec <= 0) return '0h 00m';
@@ -2832,7 +3655,10 @@ router.delete('/admin/attendance/:id', requireAuthenticatedAdmin, async (req, re
     const employerId = req.employerId;
 
     const recordRes = await query(
-      `SELECT a.id, a.employee_id, a.employer_id, a.checkin_photo, a.checkout_photo, e.name AS employee_name
+      `SELECT a.id, a.employee_id, a.employer_id, a.checkin_photo, a.checkout_photo,
+              a.checkin_photo_path, a.checkout_photo_path,
+              a.checkin_storage_provider, a.checkout_storage_provider,
+              e.name AS employee_name
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
        WHERE a.id = $1 AND a.employer_id = $2`,
@@ -2850,7 +3676,13 @@ router.delete('/admin/attendance/:id', requireAuthenticatedAdmin, async (req, re
     // 2. Delete corresponding external sync records
     await query('DELETE FROM external_sync_records WHERE id = $1', [recordId]);
 
-    // 3. Asynchronously remove uploaded photos if stored
+    // 3. Remove physical image files / Garage S3 objects
+    if (record.checkin_photo_path) {
+      await imageStorageService.deletePhotoFile(record.checkin_photo_path, record.checkin_storage_provider);
+    }
+    if (record.checkout_photo_path) {
+      await imageStorageService.deletePhotoFile(record.checkout_photo_path, record.checkout_storage_provider);
+    }
     if (record.checkin_photo) {
       await storageService.deleteAttendancePhoto(record.checkin_photo).catch(err => {
         console.warn('[Storage] Could not delete checkin photo:', err.message);
@@ -2890,23 +3722,298 @@ router.delete('/admin/attendance/:id', requireAuthenticatedAdmin, async (req, re
 
 
 // ---------------------------------------------------------------------------
-// 14b. Photo Signed URL Generator (authenticated)
+// 14b. Authenticated Attendance Photograph Retrieval & Streaming Endpoints
+// ---------------------------------------------------------------------------
+
+/**
+ * Helper to stream an attendance photo securely with role authorization & path protection
+ */
+async function streamAttendancePhoto(req, res, record, photoType) {
+  const isCheckin = (photoType === 'checkin');
+  const storedPath = isCheckin
+    ? (record.checkin_photo_path || record.checkin_photo)
+    : (record.checkout_photo_path || record.checkout_photo);
+
+  if (!storedPath) {
+    return res.status(404).json({ success: false, error: `No ${photoType} photograph recorded for this attendance record.` });
+  }
+
+  // 1. Presigned download URL request (if requested via ?signed=true or JSON accept)
+  if ((req.query.signed === 'true' || req.query.presigned === 'true') && garageStorage.isGarageConfigured()) {
+    const signedUrl = await garageStorage.getPresignedPhotoUrl(storedPath, 900);
+    if (signedUrl) {
+      if (req.headers['accept']?.includes('application/json')) {
+        return res.json({ success: true, signedUrl, expiresIn: 900 });
+      }
+      return res.redirect(307, signedUrl);
+    }
+  }
+
+  // 2. Stream directly from Garage S3 if configured
+  if (garageStorage.isGarageConfigured()) {
+    try {
+      const s3Obj = await garageStorage.getPhotoStream(storedPath);
+      if (s3Obj && s3Obj.stream) {
+        const mimeType = s3Obj.contentType || (isCheckin ? record.checkin_photo_mime : record.checkout_photo_mime) || 'image/webp';
+        res.setHeader('Content-Type', mimeType);
+        if (s3Obj.contentLength) {
+          res.setHeader('Content-Length', s3Obj.contentLength);
+        }
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return s3Obj.stream.pipe(res);
+      }
+    } catch (s3Err) {
+      console.warn('[API] Garage S3 stream attempt failed, attempting fallback:', s3Err.message);
+    }
+  }
+
+  // 3. Handle in-memory Base64 data URLs (legacy test/mock records)
+  if (typeof storedPath === 'string' && storedPath.startsWith('data:image/')) {
+    const match = storedPath.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (match) {
+      const mime = match[1];
+      const buf = Buffer.from(match[2], 'base64');
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Length', buf.length);
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.end(buf);
+    }
+  }
+
+  // 4. Safe physical file resolution with strict traversal prevention (local fallback)
+  const absolutePath = imageStorageService.resolvePhotoFilePath(storedPath);
+  if (!absolutePath || !fs.existsSync(absolutePath)) {
+    return res.status(404).json({ success: false, error: 'Attendance photograph file not found on disk or storage.' });
+  }
+
+  let mimeType = (isCheckin ? record.checkin_photo_mime : record.checkout_photo_mime);
+  if (!mimeType) {
+    if (absolutePath.endsWith('.webp')) mimeType = 'image/webp';
+    else if (absolutePath.endsWith('.png')) mimeType = 'image/png';
+    else mimeType = 'image/jpeg';
+  }
+
+  const stat = fs.statSync(absolutePath);
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('Content-Length', stat.size);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  const stream = fs.createReadStream(absolutePath);
+  stream.on('error', (err) => {
+    console.error('[API] Error streaming photograph:', err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'Failed to stream photograph.' });
+    }
+  });
+  stream.pipe(res);
+}
+
+/**
+ * GET /api/attendance/:id/photo/:type
+ * Primary secure retrieval endpoint for employee and admin portals.
+ */
+router.get('/attendance/:id/photo/:type', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const { id, type } = req.params;
+    if (type !== 'checkin' && type !== 'checkout') {
+      return res.status(400).json({ success: false, error: 'Invalid photo type. Must be checkin or checkout.' });
+    }
+
+    const recordRes = await query(
+      `SELECT id, employee_id, employer_id,
+              checkin_photo, checkin_photo_path, checkin_photo_mime,
+              checkout_photo, checkout_photo_path, checkout_photo_mime
+       FROM attendance WHERE id = $1`,
+      [id]
+    );
+
+    const record = recordRes.rows[0];
+    if (!record) {
+      return res.status(404).json({ success: false, error: 'Attendance record not found.' });
+    }
+
+    // Role-based authorization & tenant isolation
+    if (req.session.session_type === 'admin') {
+      if (record.employer_id !== req.session.employer_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Tenant isolation violation.' });
+      }
+    } else if (req.session.session_type === 'employee') {
+      if (record.employee_id !== req.session.user_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: You are not authorized to view another employee\'s attendance photograph.' });
+      }
+    } else {
+      return res.status(403).json({ success: false, error: 'Forbidden: Invalid session type.' });
+    }
+
+    await streamAttendancePhoto(req, res, record, type);
+  } catch (err) {
+    console.error('[API] Error retrieving attendance photo:', err.message);
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message });
+  }
+});
+
+/**
+ * GET /api/attendance/photo?path=...
+ * Query-based retrieval endpoint for custom storage paths
+ */
+router.get('/attendance/photo', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const rawPath = req.query.path || req.query.key;
+    if (!rawPath || typeof rawPath !== 'string') {
+      return res.status(400).json({ success: false, error: 'path query parameter is required.' });
+    }
+
+    const recordRes = await query(
+      `SELECT id, employee_id, employer_id,
+              checkin_photo, checkin_photo_path, checkin_photo_mime,
+              checkout_photo, checkout_photo_path, checkout_photo_mime
+       FROM attendance
+       WHERE checkin_photo_path = $1 OR checkout_photo_path = $1 OR checkin_photo = $1 OR checkout_photo = $1
+       LIMIT 1`,
+      [rawPath.trim()]
+    );
+
+    const record = recordRes.rows[0];
+    if (!record) {
+      return res.status(404).json({ success: false, error: 'Attendance photograph record not found.' });
+    }
+
+    if (req.session.session_type === 'admin') {
+      if (record.employer_id !== req.session.employer_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Tenant isolation violation.' });
+      }
+    } else if (req.session.session_type === 'employee') {
+      if (record.employee_id !== req.session.user_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Access denied to photograph.' });
+      }
+    } else {
+      return res.status(403).json({ success: false, error: 'Forbidden: Invalid session type.' });
+    }
+
+    const photoType = (record.checkin_photo_path === rawPath || record.checkin_photo === rawPath) ? 'checkin' : 'checkout';
+    await streamAttendancePhoto(req, res, record, photoType);
+  } catch (err) {
+    console.error('[API] Error in query photo endpoint:', err.message);
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 14c. Photo Signed URL Generators (authenticated & anti-IDOR protected)
 // ---------------------------------------------------------------------------
 router.get('/attendance/photo-signed-url', requireAuthenticatedUser, async (req, res) => {
   try {
-    const { path: photoPath } = req.query;
+    const { path: photoPath, ttl } = req.query;
     if (!photoPath || typeof photoPath !== 'string') {
       return res.status(400).json({ success: false, error: 'path query parameter is required.' });
     }
-    // Security check: only allow valid attendance photo paths
-    if (!photoPath.startsWith('attendance/')) {
-      return res.status(403).json({ success: false, error: 'Invalid photo storage path.' });
+    const cleanPath = photoPath.trim();
+    // Security check: validate key against path traversal and permitted prefixes
+    if (!garageStorage.isValidObjectKey(cleanPath)) {
+      return res.status(403).json({ success: false, error: 'Invalid or unsafe photo storage path.' });
     }
-    const signedUrl = await storageService.getSignedPhotoUrl(photoPath, 3600);
+
+    // Role-based authorization & Anti-IDOR ownership verification
+    const recordRes = await query(
+      `SELECT id, employee_id, employer_id,
+              checkin_photo, checkin_photo_path, checkout_photo, checkout_photo_path
+       FROM attendance
+       WHERE checkin_photo_path = $1 OR checkout_photo_path = $1 OR checkin_photo = $1 OR checkout_photo = $1
+       LIMIT 1`,
+      [cleanPath]
+    );
+
+    const record = recordRes.rows[0];
+    if (!record) {
+      return res.status(404).json({ success: false, error: 'Attendance photograph record not found.' });
+    }
+
+    if (req.session.session_type === 'admin') {
+      if (record.employer_id !== req.session.employer_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Tenant isolation violation.' });
+      }
+    } else if (req.session.session_type === 'employee') {
+      if (record.employee_id !== req.session.user_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Cannot access another employee\'s photo.' });
+      }
+    } else {
+      return res.status(403).json({ success: false, error: 'Forbidden: Invalid session type.' });
+    }
+
+    const requestedTtl = parseInt(ttl, 10);
+    const expiresIn = (!isNaN(requestedTtl) && requestedTtl > 0) ? Math.min(requestedTtl, 900) : 900; // default 15 minutes, capped at 15m
+
+    // 1. Garage S3 presigned URL
+    if (garageStorage.isGarageConfigured()) {
+      const signedUrl = await garageStorage.getPresignedPhotoUrl(cleanPath, expiresIn);
+      if (signedUrl) {
+        return res.json({ success: true, signedUrl, provider: 'garage', expiresIn });
+      }
+    }
+
+    // 2. Fallback to Supabase storage if configured
+    const signedUrl = await storageService.getSignedPhotoUrl(cleanPath, expiresIn);
     if (!signedUrl) {
       return res.status(404).json({ success: false, error: 'Could not generate signed URL.' });
     }
-    res.json({ success: true, signedUrl });
+    res.json({ success: true, signedUrl, provider: 'supabase', expiresIn });
+  } catch (err) {
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message });
+  }
+});
+
+router.get('/attendance/:id/photo-signed-url', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { type = 'checkin', ttl } = req.query;
+    if (type !== 'checkin' && type !== 'checkout') {
+      return res.status(400).json({ success: false, error: 'type must be checkin or checkout.' });
+    }
+
+    const recordRes = await query(
+      `SELECT id, employee_id, employer_id, checkin_photo_path, checkout_photo_path FROM attendance WHERE id = $1`,
+      [id]
+    );
+    const record = recordRes.rows[0];
+    if (!record) return res.status(404).json({ success: false, error: 'Attendance record not found.' });
+
+    // Authorization
+    if (req.session.session_type === 'admin') {
+      if (record.employer_id !== req.session.employer_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Tenant isolation violation.' });
+      }
+    } else if (req.session.session_type === 'employee') {
+      if (record.employee_id !== req.session.user_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Cannot access another employee\'s photo.' });
+      }
+    } else {
+      return res.status(403).json({ success: false, error: 'Forbidden: Invalid session type.' });
+    }
+
+    const photoPath = type === 'checkout' ? record.checkout_photo_path : record.checkin_photo_path;
+    if (!photoPath) {
+      return res.status(404).json({ success: false, error: `No ${type} photograph found.` });
+    }
+
+    const requestedTtl = parseInt(ttl, 10);
+    const expiresIn = (!isNaN(requestedTtl) && requestedTtl > 0) ? Math.min(requestedTtl, 900) : 900; // default 15 minutes, max 15m
+    if (garageStorage.isGarageConfigured()) {
+      const signedUrl = await garageStorage.getPresignedPhotoUrl(photoPath, expiresIn);
+      if (signedUrl) {
+        return res.json({ success: true, signedUrl, provider: 'garage', expiresIn });
+      }
+    }
+
+    // Direct proxy fallback
+    res.json({
+      success: true,
+      signedUrl: `/api/attendance/${id}/photo/${type}`,
+      provider: 'backend-proxy',
+      expiresIn
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message });
   }
@@ -3172,6 +4279,83 @@ router.delete('/admin/geofences/:id', requireAuthenticatedAdmin, async (req, res
 
     res.json({ success: true, message: 'Geofence deleted successfully.' });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// ---------------------------------------------------------------------------
+// 18b. Admin: Field Site Management
+// ---------------------------------------------------------------------------
+router.get('/admin/field-sites', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const sites = await fieldSiteService.listFieldSites(req.employerId);
+    res.json({ success: true, sites, total: sites.length });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to fetch field sites.');
+  }
+});
+
+router.post('/admin/field-sites', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { name, latitude, longitude, radius_meters, policy, address } = req.body;
+    const site = await fieldSiteService.createFieldSite({
+      employerId: req.employerId,
+      name,
+      latitude,
+      longitude,
+      radiusMeters: radius_meters,
+      policy,
+      address
+    });
+    attendanceService.logAudit('FIELD_SITE_CREATED', null, req.employerId, 'CREATE_FIELD_SITE', 'SUCCESS', { id: site.id, name: site.name });
+    res.status(201).json({ success: true, site });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to create field site.');
+  }
+});
+
+router.put('/admin/field-sites/:id', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { name, latitude, longitude, radius_meters, policy, address, is_active } = req.body;
+    const updated = await fieldSiteService.updateFieldSite(req.params.id, req.employerId, {
+      name,
+      latitude,
+      longitude,
+      radiusMeters: radius_meters,
+      policy,
+      address,
+      isActive: is_active
+    });
+    attendanceService.logAudit('FIELD_SITE_UPDATED', null, req.employerId, 'UPDATE_FIELD_SITE', 'SUCCESS', { id: updated.id, name: updated.name });
+    res.json({ success: true, site: updated });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to update field site.');
+  }
+});
+
+router.delete('/admin/field-sites/:id', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const deleted = await fieldSiteService.deleteFieldSite(req.params.id, req.employerId);
+    if (!deleted) {
+      return res.status(404).json({ success: false, error: 'Field site not found or unauthorized.' });
+    }
+    attendanceService.logAudit('FIELD_SITE_DELETED', null, req.employerId, 'DELETE_FIELD_SITE', 'SUCCESS', { id: req.params.id });
+    res.json({ success: true, message: 'Field site deleted successfully.' });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to delete field site.');
+  }
+});
+
+router.post('/admin/employees/:id/assign-site', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { site_id } = req.body;
+    const employee = await fieldSiteService.assignEmployeeSite(req.params.id, site_id, req.employerId);
+    if (!employee) {
+      return res.status(404).json({ success: false, error: 'Employee not found or unauthorized.' });
+    }
+    attendanceService.logAudit('EMPLOYEE_SITE_ASSIGNED', req.params.id, req.employerId, 'ASSIGN_SITE', 'SUCCESS', { siteId: site_id });
+    res.json({ success: true, employee });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to assign field site to employee.');
+  }
 });
 
 router.getOrganizationHolidaysMap = getOrganizationHolidaysMap;

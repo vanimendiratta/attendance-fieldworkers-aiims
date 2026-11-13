@@ -129,7 +129,43 @@ async function applySchema() {
     const migration6Sql = fs.readFileSync(migration6Path, 'utf8');
     await pool.query(migration6Sql);
   }
-  console.log('✓ Applied schema migrations (001, 002, 003, 004, 005, 006) to test database');
+
+  const migration7Path = path.join(__dirname, '../supabase/migrations/007_image_storage_refactoring.sql');
+  if (fs.existsSync(migration7Path)) {
+    const migration7Sql = fs.readFileSync(migration7Path, 'utf8');
+    await pool.query(migration7Sql);
+  }
+
+  const migration8Path = path.join(__dirname, '../supabase/migrations/008_garage_s3_storage.sql');
+  if (fs.existsSync(migration8Path)) {
+    const migration8Sql = fs.readFileSync(migration8Path, 'utf8');
+    await pool.query(migration8Sql);
+  }
+
+  const migration9Path = path.join(__dirname, '../supabase/migrations/009_system_backups.sql');
+  if (fs.existsSync(migration9Path)) {
+    const migration9Sql = fs.readFileSync(migration9Path, 'utf8');
+    await pool.query(migration9Sql);
+  }
+
+  const migration10Path = path.join(__dirname, '../supabase/migrations/010_gps_field_sites_and_accuracy.sql');
+  if (fs.existsSync(migration10Path)) {
+    const migration10Sql = fs.readFileSync(migration10Path, 'utf8');
+    await pool.query(migration10Sql);
+  }
+
+  const migration11Path = path.join(__dirname, '../supabase/migrations/011_session_revocation_reason.sql');
+  if (fs.existsSync(migration11Path)) {
+    const migration11Sql = fs.readFileSync(migration11Path, 'utf8');
+    await pool.query(migration11Sql);
+  }
+
+  const migration12Path = path.join(__dirname, '../supabase/migrations/012_admin_2fa.sql');
+  if (fs.existsSync(migration12Path)) {
+    const migration12Sql = fs.readFileSync(migration12Path, 'utf8');
+    await pool.query(migration12Sql);
+  }
+  console.log('✓ Applied schema migrations (001-012) to test database');
 }
 
 /**
@@ -197,6 +233,72 @@ async function cleanTestData() {
   await query("DELETE FROM auth_rate_limits");
   // Clean up test-owned sessions for all test identities (employees and admins)
   await query("DELETE FROM sessions WHERE user_id LIKE 'EMP-%' OR user_id LIKE '%admin%'");
+  // Clean up FIELD_SITE geofences created by field-site detection tests so they
+  // cannot bleed into other test suites that check in at AIIMS coordinates.
+  await query("DELETE FROM geofences WHERE geofence_type = 'FIELD_SITE' AND employer_id = 'ORG-001'");
+  // Reset any assigned_site_id set during field-site CRUD tests
+  await query("UPDATE employees SET assigned_site_id = NULL WHERE id = 'EMP-1001'");
+}
+
+/**
+ * Standard 1x1 base PNG buffer
+ */
+const BASE_PNG_BUFFER = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+/**
+ * Standard CRC32 table for PNG chunk generation
+ */
+const PNG_CRC_TABLE = [];
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) {
+    c = ((c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1));
+  }
+  PNG_CRC_TABLE[n] = c;
+}
+
+function calculatePngCrc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = PNG_CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Creates a 100% valid, Sharp-compliant PNG buffer with an embedded tEXt chunk
+ * containing unique entropy (safe against anti-replay hash checks while strictly valid).
+ */
+function createUniquePngBuffer(seed = 1) {
+  const iendIndex = BASE_PNG_BUFFER.lastIndexOf('IEND') - 4;
+  const header = BASE_PNG_BUFFER.subarray(0, iendIndex);
+  const footer = BASE_PNG_BUFFER.subarray(iendIndex);
+
+  const keyBuf = Buffer.from('Comment', 'latin1');
+  const textBuf = Buffer.from(`Seed_${seed}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`, 'latin1');
+  const data = Buffer.concat([keyBuf, Buffer.from([0]), textBuf]);
+
+  const lengthBuf = Buffer.alloc(4);
+  lengthBuf.writeUInt32BE(data.length, 0);
+
+  const typeBuf = Buffer.from('tEXt');
+  const typeAndData = Buffer.concat([typeBuf, data]);
+  const crc = calculatePngCrc32(typeAndData);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc, 0);
+
+  return Buffer.concat([header, lengthBuf, typeAndData, crcBuf, footer]);
+}
+
+/**
+ * Creates a unique valid data:image/png;base64,... URI.
+ */
+function createUniquePhotoDataUri(seed = 1) {
+  const buf = createUniquePngBuffer(seed);
+  return `data:image/png;base64,${buf.toString('base64')}`;
 }
 
 /**
@@ -218,5 +320,7 @@ module.exports = {
   seedTestData,
   cleanTestData,
   closeTestPool,
-  hashPassword
+  hashPassword,
+  createUniquePngBuffer,
+  createUniquePhotoDataUri
 };

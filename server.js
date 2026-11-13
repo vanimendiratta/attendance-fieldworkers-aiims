@@ -5,25 +5,19 @@ const path    = require('path');
 const fs      = require('fs');
 
 const apiRouter = require('./src/routes/api');
+const { requireAuthenticatedUser } = require('./src/middleware/auth_middleware');
+const requestContextMiddleware = require('./src/middleware/request_context');
+const { securityResponseHeaders, validateRequestHeaders } = require('./src/middleware/security_headers');
+const { csrfProtection } = require('./src/middleware/csrf_middleware');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
 
-// Security Headers Middleware
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  const isProd = (process.env.NODE_ENV || process.env.APP_ENV || '').toLowerCase().trim() === 'production';
-  if (isProd) {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
-  res.setHeader(
-    'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org; connect-src 'self'; frame-ancestors 'none';"
-  );
-  next();
-});
+// Request Context & Distributed Tracing (X-Request-Id)
+app.use(requestContextMiddleware);
+
+// Enterprise Security Headers & Request Content-Type / Header Spoofing Validation
+app.use(securityResponseHeaders);
 
 // Configure CORS — allow Netlify frontend + localhost dev
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -52,6 +46,9 @@ app.use(cors({
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
+app.use(validateRequestHeaders);
+app.use(csrfProtection);
+
 // Ensure upload folders exist — use UPLOADS_PATH env var or project root (skip on read-only serverless runtimes)
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 const uploadsDir   = process.env.UPLOADS_PATH || path.join(__dirname, 'uploads');
@@ -65,8 +62,15 @@ if (!isServerless) {
   }
 }
 
-// Static assets
-app.use('/uploads', express.static(uploadsDir));
+// Legacy uploads directory access is disabled for defense-in-depth and Anti-IDOR enforcement.
+// All photo access is strictly mediated by authorized endpoints (/api/attendance/:id/photo/:type or signed URLs)
+// which enforce employee ownership and organizational tenant boundaries.
+app.use('/uploads', (req, res) => {
+  res.status(403).json({
+    success: false,
+    error: 'Forbidden: Direct static uploads access is disabled. Use authorized API endpoints (/api/attendance/:id/photo/:type).'
+  });
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/ems', express.static(path.join(__dirname, 'ems/public')));
 
@@ -99,11 +103,25 @@ app.use((req, res) => {
 
 // Error handling middleware (masks internal details in production)
 app.use((err, req, res, next) => {
+  if (err && err.message && err.message.startsWith('CORS blocked')) {
+    return res.status(403).json({
+      success: false,
+      message: err.message,
+      error: err.message,
+      code: 'CSRF_ORIGIN_DENIED'
+    });
+  }
   console.error('Unhandled server error:', err.message);
   const isProd = (process.env.NODE_ENV || process.env.APP_ENV || '').toLowerCase().trim() === 'production';
-  res.status(500).json({
+  const message = isProd ? 'An internal server error occurred.' : (err.message || 'Internal Server Error');
+  if (typeof res.apiError === 'function') {
+    return res.apiError(message, err.status || 500, err.code || 'INTERNAL_ERROR');
+  }
+  res.status(err.status || 500).json({
     success: false,
-    error: isProd ? 'An internal server error occurred.' : (err.message || 'Internal Server Error')
+    message,
+    error: message,
+    code: err.code || 'INTERNAL_ERROR'
   });
 });
 
@@ -112,19 +130,16 @@ app.use((err, req, res, next) => {
 // ---------------------------------------------------------------------------
 if (require.main === module) {
   // Production security & configuration gate
-  const isProd = (process.env.NODE_ENV || process.env.APP_ENV || '').toLowerCase().trim() === 'production';
-  if (isProd) {
-    const requiredEnv = ['DATABASE_URL', 'JWT_SECRET'];
-    const missing = requiredEnv.filter(k => !process.env[k] || !process.env[k].trim());
-    if (missing.length > 0) {
-      console.error(`[SERVER_FATAL] Production startup aborted. Missing mandatory environment variable(s): ${missing.join(', ')}`);
-      process.exit(1);
+  const { validateProductionConfig } = require('./src/utils/config_validator');
+  const validation = validateProductionConfig();
+  if (!validation.valid) {
+    console.error('=================================================================');
+    console.error('❌ FATAL: PRODUCTION STARTUP ABORTED DUE TO CONFIGURATION ERRORS:');
+    for (const err of validation.errors) {
+      console.error(`  - ${err}`);
     }
-    const weakSecrets = ['secret', 'changeme', 'password', '123456', 'default', 'test', 'admin'];
-    if (weakSecrets.includes((process.env.JWT_SECRET || '').toLowerCase().trim())) {
-      console.error('[SERVER_FATAL] Insecure JWT_SECRET detected in production. Refusing to start.');
-      process.exit(1);
-    }
+    console.error('=================================================================');
+    process.exit(1);
   }
 
   app.listen(PORT, () => {
@@ -145,6 +160,17 @@ if (require.main === module) {
       // Run once per day at 23:55 (11:55 PM local time)
       if (now.getHours() === 23 && now.getMinutes() >= 55 && lastBackupDate !== todayStr) {
         lastBackupDate = todayStr;
+        // 1. Full encrypted database, SQLite & Garage manifest backup
+        try {
+          const backupService = require('./src/services/backup_service');
+          console.log(`[BackupScheduler] Initiating automated nightly full system backup for ${todayStr}...`);
+          const backupResult = await backupService.createBackup({ type: 'daily', testRestore: true });
+          console.log(`[BackupScheduler] Nightly system backup completed: ${backupResult.filename} (Verified: ${backupResult.verified})`);
+        } catch (bErr) {
+          console.error('[BackupScheduler] Automated nightly system backup error:', bErr.message);
+        }
+
+        // 2. Dispatch daily CSV backup email
         const emailService = require('./src/services/email_service');
         if (emailService.isEmailConfigured()) {
           console.log(`[BackupScheduler] Dispatching daily attendance backup email for ${todayStr}...`);
@@ -158,5 +184,8 @@ if (require.main === module) {
   }, 60 * 1000); // Check once per minute
 
 }
+
+const { validateProductionConfig } = require('./src/utils/config_validator');
+app.validateProductionConfig = validateProductionConfig;
 
 module.exports = app;

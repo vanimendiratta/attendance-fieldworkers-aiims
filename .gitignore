@@ -8,11 +8,17 @@ node_modules/
 *.sqlite-shm
 *.sqlite-wal
 .env
+.env.*
+!.env.example
 .DS_Store
 *.log
 uploads/*
 !uploads/.gitkeep
 !uploads/checkins/.gitkeep
 !uploads/checkouts/.gitkeep
+storage/*
+!storage/.gitkeep
+backups/*
+!backups/.gitkeep
 scratch/
 docs/testing/attendance-run-*/

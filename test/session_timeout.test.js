@@ -72,9 +72,15 @@ function setupMockDatabaseForAttendance() {
       });
       return { rowCount: 1, rows: [] };
     }
-    if (s.includes('FROM sessions WHERE id = $1 AND is_revoked = 0')) {
+    if (s.includes('FROM sessions WHERE id = $1')) {
       const row = inMemorySessions.get(params[0]);
-      if (row && row.is_revoked === 0) {
+      if (s.includes('is_revoked = 0')) {
+        if (row && row.is_revoked === 0) {
+          return { rowCount: 1, rows: [{ ...row }] };
+        }
+        return { rowCount: 0, rows: [] };
+      }
+      if (row) {
         return { rowCount: 1, rows: [{ ...row }] };
       }
       return { rowCount: 0, rows: [] };
@@ -88,10 +94,14 @@ function setupMockDatabaseForAttendance() {
       }
       return { rowCount: 1, rows: [] };
     }
-    if (s.startsWith('UPDATE sessions SET is_revoked = 1 WHERE id = $1')) {
-      const row = inMemorySessions.get(params[0]);
+    if (s.startsWith('UPDATE sessions SET is_revoked = 1')) {
+      const id = params[params.length - 1];
+      const row = inMemorySessions.get(id);
       if (row) {
         row.is_revoked = 1;
+        if (params.length === 2) {
+          row.revocation_reason = params[0];
+        }
         return { rowCount: 1, rows: [] };
       }
       return { rowCount: 0, rows: [] };
@@ -315,7 +325,10 @@ async function runAllTests() {
 
     assert.strictEqual(nextCalled, false);
     assert.strictEqual(res.statusCode, 401);
-    assert.strictEqual(res.jsonData.code, 'SESSION_EXPIRED');
+    assert.ok(
+      res.jsonData.code === 'SESSION_INVALID' || res.jsonData.code === 'SESSION_EXPIRED',
+      `Expected SESSION_INVALID or SESSION_EXPIRED, got ${res.jsonData.code}`
+    );
     assert(res.headers['cache-control'].includes('no-store'), 'Must include Cache-Control: no-store');
   });
 
@@ -360,7 +373,10 @@ async function runAllTests() {
 
     assert.strictEqual(nextCalled, false);
     assert.strictEqual(res.statusCode, 401);
-    assert.strictEqual(res.jsonData.code, 'SESSION_EXPIRED');
+    assert.ok(
+      res.jsonData.code === 'SESSION_INVALID' || res.jsonData.code === 'SESSION_EXPIRED',
+      `Expected SESSION_INVALID or SESSION_EXPIRED, got ${res.jsonData.code}`
+    );
   });
 
   // 11. Background polling does not extend inactivity

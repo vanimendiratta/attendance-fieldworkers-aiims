@@ -95,7 +95,7 @@ exports.adminResetPassword = (req, res) => {
 exports.logout = (req, res) => {
   try {
     if (req.sessionId) {
-      AuthService.revokeSession(req.sessionId);
+      AuthService.revokeSession(req.sessionId, 'LOGOUT');
     }
     const authHeader = req.headers.authorization || req.headers['x-session-token'] || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : (authHeader || req.cookies?.token || req.cookies?.attendance_session);
@@ -103,12 +103,12 @@ exports.logout = (req, res) => {
       let sessionService = null;
       try { sessionService = require('../../../src/services/session_service'); } catch (_) {}
       if (sessionService) {
-        sessionService.revokeSession(token).catch(() => {});
+        sessionService.revokeSession(token, 'LOGOUT').catch(() => {});
       }
     }
     res.setHeader('Set-Cookie', 'token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
-    res.json({ success: true, message: 'Logged out successfully.' });
+    res.json({ success: true, message: 'Logged out successfully.', code: 'LOGOUT_SUCCESS' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

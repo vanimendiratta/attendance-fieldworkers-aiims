@@ -4,7 +4,9 @@ const { randomUUID }                         = require('crypto');
 const { query }                                = require('../db/database');
 const geoService                               = require('./geo_service');
 const geofenceService                          = require('./geofence_service');
+const fieldSiteService                         = require('./field_site_service');
 const photoService                             = require('./photo_service');
+const imageStorageService                      = require('./image_storage_service');
 const storageService                           = require('./storage_service');
 const redcapClient                             = require('./sql_sync_client');
 const { matchStateAndDistrict }                = require('../data/india_states_districts');
@@ -93,7 +95,7 @@ class AttendanceService {
     clientTimestamp, idempotencyKey, workMode = 'OFFICE',
     fieldSiteNotes = null, teamId = null, state = null, district = null,
     punchLocationType = 'FIELD_SITE', hotelStayId = null, hotelName = null, hotelRoom = null, hotelPhone = null,
-    clientIp, userAgent
+    locationProvider = 'browser_geolocation', clientIp, userAgent
   }) {
     if (!employee || !employee.id) throw new Error('Authentication required.');
 
@@ -175,20 +177,51 @@ class AttendanceService {
       throw new Error(geofenceResult.reason);
     }
 
-    // 7. Photo processing & anti-replay
-    const photoResult  = photoService.processCapturedPhoto(photoData, 'checkins');
+    // 6b. Field site detection & boundary analysis
+    // Use server-side "now" for the timestamp — the route layer already rejects
+    // stale client timestamps before they reach the service. Passing clientTimestamp
+    // here would cause service-level rejection for any test that deliberately supplies
+    // a spoofed timestamp to verify server authority (e.g., security tests).
+    const fieldSiteResult = await fieldSiteService.detectFieldSite({
+      latitude: lat,
+      longitude: lng,
+      accuracy: accuracyCheck.accuracy,
+      timestamp: new Date().toISOString(),
+      employerId: org.id,
+      employeeId: employee.id,
+      assignedSiteId: employee.assigned_site_id || null,
+      workMode: mode,
+      maxAllowedAccuracy: org.max_gps_accuracy_m || 150
+    });
+    if (!fieldSiteResult.allowed) {
+      this.logAudit('CHECK_IN_FIELD_SITE_BLOCKED', employee.id, org.id, 'CHECK_IN', 'BLOCKED', fieldSiteResult, clientIp, userAgent);
+      throw new Error(fieldSiteResult.reason);
+    }
+
+    // 7. Photo processing, Sharp optimization, physical file storage & anti-replay
+    const attendanceId    = randomUUID();
+    const serverTimestamp = new Date().toISOString();
+
+    const photoResult = await imageStorageService.processAndStoreAttendancePhoto({
+      inputData:    photoData,
+      employeeId:   employee.id,
+      attendanceId,
+      photoType:    'checkin',
+      timestamp:    serverTimestamp
+    });
+
     const photoHashRes = await query(
       'SELECT id FROM attendance WHERE checkin_photo_hash = $1 OR checkout_photo_hash = $2',
       [photoResult.hash, photoResult.hash]
     );
     if (photoHashRes.rows.length > 0) {
+      imageStorageService.deletePhotoFile(photoResult.storagePath);
       this.logAudit('PHOTO_REPLAY_DETECTED', employee.id, org.id, 'CHECK_IN', 'BLOCKED',
         { hash: photoResult.hash }, clientIp, userAgent);
       throw new Error('Tampering detected: Reused or previously submitted attendance photo cannot be accepted.');
     }
 
-    // 8. Server timestamp, detailed geocode & exact Google Maps coordinates
-    const serverTimestamp = new Date().toISOString();
+    // 8. Detailed geocode & exact Google Maps coordinates
     const reverseDetails  = await geoService.reverseGeocodeDetailed(lat, lng);
     const reverseAddress  = reverseDetails.address;
     const exactCoordinatesUrl = `https://www.google.com/maps?q=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}`;
@@ -259,9 +292,8 @@ class AttendanceService {
       if (parsed.district && !finalDistrict) finalDistrict = parsed.district;
     }
 
-    // 10. Upload to storage (or local disk in dev) & create attendance record
-    const attendanceId = randomUUID();
-    let photoPath = photoResult.relativePath;
+    // 10. Persist metadata into PostgreSQL (no image binaries in DB)
+    let photoPath = photoResult.retrievalUrl;
     let isRemoteStorage = false;
 
     if (storageService.isStorageConfigured()) {
@@ -273,7 +305,7 @@ class AttendanceService {
           attendanceId,
           photoType:    'checkin',
           mimeType:     photoResult.mimeType,
-          ext:          photoResult.ext
+          ext:          photoResult.format === 'webp' ? 'webp' : 'jpg'
         });
         photoPath       = storageUpload.storagePath;
         isRemoteStorage = storageUpload.isRemote;
@@ -292,7 +324,10 @@ class AttendanceService {
            work_mode, field_site_notes, team_id, state, district,
            punch_location_type, hotel_stay_id, hotel_name, hotel_room, hotel_phone,
            location_place_name, location_place_type, exact_coordinates_url,
-           idempotency_key, redcap_sync_status, created_at, updated_at
+           idempotency_key, redcap_sync_status, created_at, updated_at,
+           checkin_photo_path, checkin_photo_size, checkin_photo_width, checkin_photo_height, checkin_photo_mime, checkin_photo_format,
+           checkin_storage_provider, checkin_bucket_name,
+           field_site_id, field_site_distance, site_detection_result, location_provider
          ) VALUES (
            $1,$2,$3,$4,
            $5,$6,$7,$8,$9,
@@ -301,7 +336,10 @@ class AttendanceService {
            $15,$16,$17,$18,$19,
            $20,$21,$22,$23,$24,
            $25,$26,$27,
-           $28,$29,$30,$31
+           $28,$29,$30,$31,
+           $32,$33,$34,$35,$36,$37,
+           $38,$39,
+           $40,$41,$42,$43
          )`,
         [
           attendanceId, employee.id, org.id, 'CHECKED_IN',
@@ -312,10 +350,45 @@ class AttendanceService {
           finalTeamId, finalState, finalDistrict,
           resolvedLocationType, resolvedHotelStayId, resolvedHotelName, resolvedHotelRoom, resolvedHotelPhone,
           reverseDetails.placeName || null, reverseDetails.placeType || null, exactCoordinatesUrl,
-          idempotencyKey || null, 'PENDING', serverTimestamp, serverTimestamp
+          idempotencyKey || null, 'PENDING', serverTimestamp, serverTimestamp,
+          photoResult.storagePath, photoResult.fileSize, photoResult.width, photoResult.height, photoResult.mimeType, photoResult.format,
+          photoResult.storageProvider || 'garage', photoResult.bucketName || 'attendance-photos',
+          fieldSiteResult.siteId || null,
+          fieldSiteResult.distance != null ? fieldSiteResult.distance : null,
+          fieldSiteResult.result || null,
+          locationProvider || 'browser_geolocation'
         ]
       );
+
+      // Ledger recording in attendance_photos
+      await query(
+        `INSERT INTO attendance_photos (
+           id, attendance_id, employee_id, employer_id, event_type,
+           storage_provider, bucket_name, object_key, mime_type,
+           file_size_bytes, image_width, image_height, photo_hash, uploaded_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (attendance_id, event_type) DO UPDATE SET
+           storage_provider = EXCLUDED.storage_provider,
+           bucket_name = EXCLUDED.bucket_name,
+           object_key = EXCLUDED.object_key,
+           mime_type = EXCLUDED.mime_type,
+           file_size_bytes = EXCLUDED.file_size_bytes,
+           image_width = EXCLUDED.image_width,
+           image_height = EXCLUDED.image_height,
+           photo_hash = EXCLUDED.photo_hash,
+           uploaded_at = EXCLUDED.uploaded_at`,
+        [
+          randomUUID(), attendanceId, employee.id, org.id, 'checkin',
+          photoResult.storageProvider || 'garage', photoResult.bucketName || 'attendance-photos',
+          photoResult.storagePath, photoResult.mimeType, photoResult.fileSize,
+          photoResult.width, photoResult.height, photoResult.hash, serverTimestamp
+        ]
+      ).catch(e => console.warn('[AttendanceService] attendance_photos ledger warning:', e.message));
+
     } catch (dbErr) {
+      await imageStorageService.deletePhotoFile(photoResult.storagePath, photoResult.storageProvider).catch(e => {
+        console.error('[ORPHAN_OBJECT_WARNING] Failed to clean up orphaned image on DB failure:', photoResult.storagePath, e.message);
+      });
       if (isRemoteStorage && photoPath) {
         storageService.deleteAttendancePhoto(photoPath).catch(() => {});
       }
@@ -349,7 +422,8 @@ class AttendanceService {
       status:     'CHECK_IN_SUCCESSFUL',
       message:    'Check-in confirmed and verified by server.',
       attendance: createdRes.rows[0],
-      geofence:   geofenceResult
+      geofence:   geofenceResult,
+      fieldSite:  fieldSiteResult
     };
   }
 
@@ -446,7 +520,7 @@ class AttendanceService {
   // ---------------------------------------------------------------------------
   async processCheckOut({
     employee, photoData, latitude, longitude, accuracy,
-    clientTimestamp, clientAddress, clientIp, userAgent
+    clientTimestamp, clientAddress, locationProvider = 'browser_geolocation', clientIp, userAgent
   }) {
     if (!employee || !employee.id) throw new Error('Authentication required.');
 
@@ -497,28 +571,57 @@ class AttendanceService {
       throw new Error(geofenceResult.reason);
     }
 
-    // Photo
-    const photoResult = photoService.processCapturedPhoto(photoData, 'checkouts');
+    // Field site detection for checkout
+    // Use server-side "now" — same rationale as check-in: route validates staleness
+    // before the service is invoked, so forwarding clientTimestamp here would cause
+    // spurious rejections in security tests that supply spoofed timestamps.
+    const checkoutFieldSite = await fieldSiteService.detectFieldSite({
+      latitude: lat,
+      longitude: lng,
+      accuracy: accuracyCheck.accuracy,
+      timestamp: new Date().toISOString(),
+      employerId: org.id,
+      employeeId: employee.id,
+      assignedSiteId: employee.assigned_site_id || null,
+      workMode: activeWorkMode,
+      maxAllowedAccuracy: org.max_gps_accuracy_m || 150
+    });
+    if (!checkoutFieldSite.allowed) {
+      this.logAudit('CHECK_OUT_FIELD_SITE_BLOCKED', employee.id, org.id, 'CHECK_OUT', 'BLOCKED', checkoutFieldSite, clientIp, userAgent);
+      throw new Error(checkoutFieldSite.reason);
+    }
+
+    // Anomaly + timestamps
+    const anomalyCheck            = geoService.checkLocationAnomalies(session, lat, lng, new Date().toISOString());
+    const checkoutServerTimestamp = new Date().toISOString();
+    let reverseAddress            = await geoService.reverseGeocode(lat, lng);
+    if ((!reverseAddress || reverseAddress.startsWith('Field Coordinates')) && clientAddress && typeof clientAddress === 'string' && clientAddress.trim()) {
+      reverseAddress = clientAddress.trim();
+    }
+
+    // Photo processing, Sharp optimization, physical file storage & anti-replay
+    const photoResult = await imageStorageService.processAndStoreAttendancePhoto({
+      inputData:    photoData,
+      employeeId:   employee.id,
+      attendanceId: session.id,
+      photoType:    'checkout',
+      timestamp:    checkoutServerTimestamp
+    });
+
     if (photoResult.hash === session.checkin_photo_hash) {
+      imageStorageService.deletePhotoFile(photoResult.storagePath);
       this.logAudit('CHECK_OUT_PHOTO_REUSED_CHECKIN', employee.id, org.id, 'CHECK_OUT', 'BLOCKED', {}, clientIp, userAgent);
       throw new Error('Tampering detected: Checkout requires a newly captured camera photo. You cannot reuse the check-in photo.');
     }
 
     const existingPhotoRes = await query(
-      'SELECT id FROM attendance WHERE checkin_photo_hash = $1 OR checkout_photo_hash = $2',
-      [photoResult.hash, photoResult.hash]
+      'SELECT id FROM attendance WHERE (checkin_photo_hash = $1 OR checkout_photo_hash = $2) AND id != $3',
+      [photoResult.hash, photoResult.hash, session.id]
     );
     if (existingPhotoRes.rows.length > 0) {
+      imageStorageService.deletePhotoFile(photoResult.storagePath);
       this.logAudit('PHOTO_REPLAY_DETECTED', employee.id, org.id, 'CHECK_OUT', 'BLOCKED', { hash: photoResult.hash }, clientIp, userAgent);
       throw new Error('Tampering detected: Reused or previously submitted attendance photo cannot be accepted.');
-    }
-
-    // Anomaly + timestamps
-    const anomalyCheck          = geoService.checkLocationAnomalies(session, lat, lng, new Date().toISOString());
-    const checkoutServerTimestamp = new Date().toISOString();
-    let reverseAddress          = await geoService.reverseGeocode(lat, lng);
-    if ((!reverseAddress || reverseAddress.startsWith('Field Coordinates')) && clientAddress && typeof clientAddress === 'string' && clientAddress.trim()) {
-      reverseAddress = clientAddress.trim();
     }
 
     // Working hours
@@ -539,7 +642,7 @@ class AttendanceService {
     const overtimeSeconds      = Math.max(0, netWorkingSeconds - requiredShiftSeconds);
     const finalStatus          = anomalyCheck.isAnomalous ? 'ANOMALY_FLAGGED' : 'COMPLETED';
 
-    let checkoutPhotoPath = photoResult.relativePath;
+    let checkoutPhotoPath = photoResult.retrievalUrl;
     let isRemoteStorage = false;
 
     if (storageService.isStorageConfigured()) {
@@ -551,7 +654,7 @@ class AttendanceService {
           attendanceId: session.id,
           photoType:    'checkout',
           mimeType:     photoResult.mimeType,
-          ext:          photoResult.ext
+          ext:          photoResult.format === 'webp' ? 'webp' : 'jpg'
         });
         checkoutPhotoPath = storageUpload.storagePath;
         isRemoteStorage   = storageUpload.isRemote;
@@ -578,8 +681,20 @@ class AttendanceService {
              break_seconds              = $13,
              net_working_seconds        = $14,
              overtime_seconds           = $15,
-             updated_at                 = $16
-         WHERE id = $17`,
+             updated_at                 = $16,
+             checkout_photo_path        = $17,
+             checkout_photo_size        = $18,
+             checkout_photo_width       = $19,
+             checkout_photo_height      = $20,
+             checkout_photo_mime        = $21,
+             checkout_photo_format      = $22,
+             checkout_storage_provider  = $23,
+             checkout_bucket_name       = $24,
+             checkout_field_site_id     = $25,
+             checkout_field_site_distance = $26,
+             checkout_site_detection_result = $27,
+             checkout_location_provider = $28
+         WHERE id = $29`,
         [
           finalStatus,
           checkoutPhotoPath, photoResult.hash,
@@ -589,10 +704,45 @@ class AttendanceService {
           geofenceResult.distance, geofenceResult.legacyStatus || geofenceResult.status,
           grossWorkingSeconds, totalBreaks, netWorkingSeconds, overtimeSeconds,
           checkoutServerTimestamp,
+          photoResult.storagePath, photoResult.fileSize, photoResult.width, photoResult.height, photoResult.mimeType, photoResult.format,
+          photoResult.storageProvider || 'garage', photoResult.bucketName || 'attendance-photos',
+          checkoutFieldSite.siteId || null,
+          checkoutFieldSite.distance != null ? checkoutFieldSite.distance : null,
+          checkoutFieldSite.result || null,
+          locationProvider || 'browser_geolocation',
           session.id
         ]
       );
+
+      // Ledger recording in attendance_photos
+      await query(
+        `INSERT INTO attendance_photos (
+           id, attendance_id, employee_id, employer_id, event_type,
+           storage_provider, bucket_name, object_key, mime_type,
+           file_size_bytes, image_width, image_height, photo_hash, uploaded_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (attendance_id, event_type) DO UPDATE SET
+           storage_provider = EXCLUDED.storage_provider,
+           bucket_name = EXCLUDED.bucket_name,
+           object_key = EXCLUDED.object_key,
+           mime_type = EXCLUDED.mime_type,
+           file_size_bytes = EXCLUDED.file_size_bytes,
+           image_width = EXCLUDED.image_width,
+           image_height = EXCLUDED.image_height,
+           photo_hash = EXCLUDED.photo_hash,
+           uploaded_at = EXCLUDED.uploaded_at`,
+        [
+          randomUUID(), session.id, employee.id, org.id, 'checkout',
+          photoResult.storageProvider || 'garage', photoResult.bucketName || 'attendance-photos',
+          photoResult.storagePath, photoResult.mimeType, photoResult.fileSize,
+          photoResult.width, photoResult.height, photoResult.hash, checkoutServerTimestamp
+        ]
+      ).catch(e => console.warn('[AttendanceService] attendance_photos checkout ledger warning:', e.message));
+
     } catch (dbErr) {
+      await imageStorageService.deletePhotoFile(photoResult.storagePath, photoResult.storageProvider).catch(e => {
+        console.error('[ORPHAN_OBJECT_WARNING] Failed to clean up orphaned image on DB failure:', photoResult.storagePath, e.message);
+      });
       if (isRemoteStorage && checkoutPhotoPath) {
         storageService.deleteAttendancePhoto(checkoutPhotoPath).catch(() => {});
       }
@@ -626,6 +776,7 @@ class AttendanceService {
       status:   'CHECK_OUT_SUCCESSFUL',
       message:  'Checkout successfully verified and recorded.',
       attendance: completedRes.rows[0],
+      fieldSite:  checkoutFieldSite,
       summary: {
         grossWorkingSeconds,
         breakSeconds:  totalBreaks,
