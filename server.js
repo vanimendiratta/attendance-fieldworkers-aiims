@@ -1,4 +1,23 @@
 require('dotenv').config();
+
+// Global crash protection — prevents transient errors/promise rejections from shutting down server
+process.on('uncaughtException', (err) => {
+  console.error('[SERVER_UNCAUGHT_EXCEPTION] Handled error, preventing crash:', err && err.stack ? err.stack : err);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[SERVER_UNHANDLED_REJECTION] Handled rejection, preventing crash at:', promise, 'reason:', reason);
+});
+
+// Resiliency against SSH session disconnects (SIGHUP) and Windows PowerShell console events (SIGBREAK)
+process.on('SIGHUP', () => {
+  console.log('[SERVER] SIGHUP signal received (terminal/SSH disconnected). Continuing background execution...');
+});
+
+process.on('SIGBREAK', () => {
+  console.log('[SERVER] SIGBREAK signal received (PowerShell console event). Continuing execution...');
+});
+
 const express = require('express');
 const cors    = require('cors');
 const path    = require('path');
@@ -142,14 +161,38 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  app.listen(PORT, () => {
+  // Auto-seed database & ensure schema on startup in one go
+  if (process.env.DATABASE_URL) {
+    try {
+      const { initSeed } = require('./src/db/database');
+      initSeed().catch((err) => {
+        console.warn('[SERVER] Initial database seed notice:', err.message);
+      });
+    } catch (_) {}
+  }
+
+  const server = app.listen(PORT, () => {
     console.log(`=======================================================`);
-    console.log(`🚀 Real-Time Photo & Live Geolocation Attendance System`);
+    console.log(`🚀 AIIMS CDER Real-Time Attendance & EMS System`);
     console.log(`📡 Server listening on http://localhost:${PORT}`);
-    console.log(`📱 Employee Live Portal: http://localhost:${PORT}`);
-    console.log(`🛡️ Admin Operations:    http://localhost:${PORT}/admin.html`);
+    console.log(`📱 Attendance Portal:   http://localhost:${PORT}`);
+    console.log(`🛡️ Attendance Admin:    http://localhost:${PORT}/admin.html`);
+    console.log(`🏖️ EMS Leave Portal:    http://localhost:${PORT}/ems`);
+    console.log(`📋 EMS Admin Portal:    http://localhost:${PORT}/ems/admin.html`);
     console.log(`=======================================================`);
   });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[SERVER_FATAL] Port ${PORT} is already in use by another process.`);
+    } else {
+      console.error('[SERVER_ERROR] HTTP server encountered an error:', err.message);
+    }
+  });
+
+  // Enterprise keep-alive timeouts for reverse proxies (prevents 502 Bad Gateway)
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
 
   // Background check for daily attendance backup email in standalone mode
   let lastBackupDate = '';

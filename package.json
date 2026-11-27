@@ -8,6 +8,11 @@
   },
   "scripts": {
     "start": "node server.js",
+    "start:daemon": "pm2 start server.js --name attendance-app",
+    "stop:daemon": "pm2 stop attendance-app",
+    "restart:daemon": "pm2 restart attendance-app",
+    "status:daemon": "pm2 status",
+    "logs:daemon": "pm2 logs attendance-app",
     "dev": "node server.js",
     "test": "node test/api.test.js",
     "test:all": "node scripts/test_all.js",
