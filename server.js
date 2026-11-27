@@ -38,27 +38,9 @@ app.use(requestContextMiddleware);
 // Enterprise Security Headers & Request Content-Type / Header Spoofing Validation
 app.use(securityResponseHeaders);
 
-// Configure CORS — allow Netlify frontend + localhost dev
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://checkin-checkout-aiims.netlify.app',
-  'https://attendance-fieldworkers-aiims.onrender.com',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000'
-];
-const allowedOrigins = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
-  : DEFAULT_ALLOWED_ORIGINS;
-
+// Configure CORS — allow all origins globally
 app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    const isProd = (process.env.NODE_ENV || '').toLowerCase() === 'production';
-    if (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error(`CORS blocked for origin: ${origin}`));
-  },
+  origin: true,
   credentials: true
 }));
 
