@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Administrator Sign In | AIIMS Attendance</title>
+  <meta name="description" content="Sign in to AIIMS Attendance Operations Administrator Console.">
+  <link rel="stylesheet" href="/admin.css?v=6">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%232563eb%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z%22/><path d=%22m9 12 2 2 4-4%22/></svg>">
+</head>
+<body class="admin-body" style="background-color: #ffffff;">
+
+  <!-- EMPLOYER ADMIN SIGN-IN MODAL -->
+  <div class="auth-modal-backdrop active" id="adminLoginModal" style="background-color: #ffffff; backdrop-filter: none;">
+    <div class="auth-modal-dialog">
+      <div style="text-align: center; margin-bottom: 24px;">
+        <div class="sidebar-brand-icon" style="margin: 0 auto 12px; width: 44px; height: 44px; font-size: 20px;">A</div>
+        <h2 style="font-size: 18px; font-weight: 700; color: var(--color-text-primary);">Employer Administrator Sign In</h2>
+        <p style="font-size: 13px; color: var(--color-text-tertiary); margin-top: 4px;">Sign in with your organization's administrator credentials</p>
+      </div>
+
+      <div id="adminLoginError" class="badge badge-danger" style="display: none; width: 100%; padding: 8px 12px; margin-bottom: 16px;">
+        Invalid credentials.
+      </div>
+
+      <form id="adminLoginForm">
+        <div style="margin-bottom: 16px;">
+          <label class="form-label" for="loginAdminEmployer">Employer Organization</label>
+          <select id="loginAdminEmployer" class="form-select">
+            <option value="ORG-001">AIIMS</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <label class="form-label" for="loginAdminUsername">Administrator Username</label>
+          <input type="text" id="loginAdminUsername" class="form-input" required placeholder="e.g. aiims_admin">
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label class="form-label" for="loginAdminPassword">Password</label>
+          <input type="password" id="loginAdminPassword" class="form-input" required placeholder="Enter admin password">
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width: 100%; padding: 10px; font-size: 14px;">
+          Sign In to AIIMS Operations
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- EMPLOYER ADMIN 2FA OTP MODAL -->
+  <div class="auth-modal-backdrop" id="adminOtpModal" style="display: none; background-color: #ffffff; backdrop-filter: none;">
+    <div class="auth-modal-dialog">
+      <div style="text-align: center; margin-bottom: 24px;">
+        <div class="sidebar-brand-icon" style="margin: 0 auto 12px; width: 44px; height: 44px; font-size: 20px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <h2 style="font-size: 18px; font-weight: 700; color: var(--color-text-primary);">Two-Factor Authentication</h2>
+        <p style="font-size: 13px; color: var(--color-text-tertiary); margin-top: 4px;">Enter the 6-digit code from your authenticator application</p>
+      </div>
+
+      <div id="adminOtpError" class="badge badge-danger" style="display: none; width: 100%; padding: 8px 12px; margin-bottom: 16px;">
+        Invalid verification code.
+      </div>
+
+      <form id="adminOtpForm">
+        <div style="margin-bottom: 20px;">
+          <label class="form-label" for="adminOtpCode">Security Code</label>
+          <input type="text" id="adminOtpCode" class="form-input" required maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" style="text-align: center; font-size: 24px; letter-spacing: 6px; font-family: monospace;">
+        </div>
+
+        <button type="submit" class="btn btn-primary" id="btnAdminOtpSubmit" style="width: 100%; padding: 10px; font-size: 14px; margin-bottom: 12px;">
+          Verify & Sign In
+        </button>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+          <a href="#" id="linkUseRecoveryCode" style="color: var(--color-primary); text-decoration: none;">Use a backup recovery code</a>
+          <a href="#" id="linkBackToAdminLogin" style="color: var(--color-text-muted); text-decoration: none;">Cancel</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- EMPLOYER ADMIN RECOVERY CODE MODAL -->
+  <div class="auth-modal-backdrop" id="adminRecoveryCodeModal" style="display: none; background-color: #ffffff; backdrop-filter: none;">
+    <div class="auth-modal-dialog">
+      <div style="text-align: center; margin-bottom: 24px;">
+        <div class="sidebar-brand-icon" style="margin: 0 auto 12px; width: 44px; height: 44px; font-size: 20px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-1-1l-3 3m-2-2l-2 2m-2-2l-2 2m-1-1l-4 4a2 2 0 0 0 0 2.83l2.34 2.34a2 2 0 0 0 2.83 0l8.49-8.49"/></svg>
+        </div>
+        <h2 style="font-size: 18px; font-weight: 700; color: var(--color-text-primary);">Emergency Recovery Code</h2>
+        <p style="font-size: 13px; color: var(--color-text-tertiary); margin-top: 4px;">Enter one of your 10-character emergency backup recovery codes</p>
+      </div>
+
+      <div id="adminRecoveryError" class="badge badge-danger" style="display: none; width: 100%; padding: 8px 12px; margin-bottom: 16px;">
+        Invalid recovery code.
+      </div>
+
+      <form id="adminRecoveryForm">
+        <div style="margin-bottom: 20px;">
+          <label class="form-label" for="adminRecoveryInput">Recovery Code</label>
+          <input type="text" id="adminRecoveryInput" class="form-input" required maxlength="11" placeholder="XXXXX-XXXXX" style="text-align: center; font-size: 18px; letter-spacing: 2px; font-family: monospace; text-transform: uppercase;">
+        </div>
+
+        <button type="submit" class="btn btn-primary" id="btnAdminRecoverySubmit" style="width: 100%; padding: 10px; font-size: 14px; margin-bottom: 12px;">
+          Verify Recovery Code & Sign In
+        </button>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+          <a href="#" id="linkBackToOtp" style="color: var(--color-primary); text-decoration: none;">Use authenticator code instead</a>
+          <a href="#" id="linkCancelRecovery" style="color: var(--color-text-muted); text-decoration: none;">Cancel</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/admin-login.js?v=1"></script>
+</body>
+</html>

@@ -37,6 +37,22 @@ function isProductionEnvironment() {
   return env === 'production';
 }
 
+function shouldUseSecureCookie(req) {
+  if (!isProductionEnvironment() || !req) return false;
+  if (req.secure) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  const origin = String(req.headers['origin'] || '').toLowerCase();
+  return origin.startsWith('https://');
+}
+
+function setSessionCookie(res, req, token) {
+  res.setHeader(
+    'Set-Cookie',
+    `attendance_session=${token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${shouldUseSecureCookie(req) ? '; Secure' : ''}`
+  );
+}
+
 function handleApiError(res, req, err, defaultMsg = 'Internal server error') {
   if (err && (err.code === 'ACTIVE_SESSION_EXISTS' || err.status === 409)) {
     return res.status(409).json({
@@ -94,7 +110,7 @@ router.get('/csrf-token', (req, res) => {
   const token = generateCsrfToken(sessionId);
   res.cookie('XSRF-TOKEN', token, {
     sameSite: 'lax',
-    secure: isProductionEnvironment(),
+    secure: shouldUseSecureCookie(req),
     httpOnly: false
   });
   res.json({ success: true, csrfToken: token });
@@ -446,7 +462,7 @@ router.post('/auth/employee/login', authService.rateLimitMiddleware(authService.
       sessionType: 'employee', userId: employee.id, employerId: employer.id, clientIp, userAgent
     });
 
-    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    setSessionCookie(res, req, session.token);
 
     const { password: _, pin: __, face_descriptor: ___, face_photo: ____, ...safeEmployee } = employee;
     const { admin_password: _____, ...safeEmployer } = employer;
@@ -807,7 +823,7 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
       sessionType: 'employee', userId: safeEmployee.id, employerId: safeEmployee.employer_id, clientIp, userAgent
     });
 
-    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    setSessionCookie(res, req, session.token);
     res.status(201).json({
       success: true,
       token: session.token,
@@ -882,7 +898,7 @@ router.post('/auth/employee/face-login', authService.rateLimitMiddleware(authSer
       sessionType: 'employee', userId: matchedEmp.id, employerId: matchedEmp.employer_id, clientIp, userAgent
     });
 
-    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    setSessionCookie(res, req, session.token);
     const { admin_password: _, ...safeEmployer } = employer;
     res.json({ success: true, token: session.token, message: `Face recognized! Welcome back, ${matchedEmp.name}.`, employee: matchedEmp, employer: safeEmployer, confidence: matchResult.confidence });
   } catch (err) { return handleApiError(res, req, err); }
@@ -1012,7 +1028,7 @@ router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.
       sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
     });
 
-    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    setSessionCookie(res, req, session.token);
     const safeEmployer = sanitizeOrganization(employer);
     res.json({
       success: true, token: session.token,
@@ -1149,7 +1165,7 @@ router.post('/auth/employer/verify-otp', authService.rateLimitMiddleware(authSer
       sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
     });
 
-    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    setSessionCookie(res, req, session.token);
     const safeEmployer = sanitizeOrganization(employer);
     return res.json({
       success: true,
@@ -1280,7 +1296,7 @@ router.post('/auth/employer/use-recovery-code', authService.rateLimitMiddleware(
       sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
     });
 
-    res.setHeader('Set-Cookie', `attendance_session=${session.token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${isProductionEnvironment() ? '; Secure' : ''}`);
+    setSessionCookie(res, req, session.token);
     const safeEmployer = sanitizeOrganization(employer);
     return res.json({
       success: true,

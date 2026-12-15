@@ -697,13 +697,9 @@ async function checkSession() {
   }
   localStorage.removeItem('apex_employee_session');
   state.sessionToken = null;
-  DOM.loginModal.classList.add('active');
-  switchAuthTab('signin');
-  const lastId = localStorage.getItem('attendance_last_login_id');
-  if (lastId && DOM.loginEmployeeId) {
-    DOM.loginEmployeeId.value = lastId;
-  }
-  switchSignInMethod('creds');
+  fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
+    window.location.replace('/');
+  });
 }
 
 // State for authentication & biometrics
@@ -1670,9 +1666,7 @@ DOM.btnLogoutEmployee.addEventListener('click', async () => {
     window.SessionTimeoutManager.handleManualLogout();
   }
 
-  DOM.loginModal.classList.add('active');
-  switchAuthTab('signin');
-  switchSignInMethod('creds');
+  window.location.replace('/');
 });
 
 function setupLoggedInState(sessionData) {
@@ -1697,9 +1691,7 @@ function setupLoggedInState(sessionData) {
         state.activeSession = null;
         clearInterval(state.workTimerInterval);
         clearInterval(state.breakTimerInterval);
-        DOM.loginModal.classList.add('active');
-        switchAuthTab('signin');
-        switchSignInMethod('creds');
+        window.location.replace('/');
       },
       onLogout: function() {
         localStorage.removeItem('apex_employee_session');
@@ -1708,9 +1700,7 @@ function setupLoggedInState(sessionData) {
         state.activeSession = null;
         clearInterval(state.workTimerInterval);
         clearInterval(state.breakTimerInterval);
-        DOM.loginModal.classList.add('active');
-        switchAuthTab('signin');
-        switchSignInMethod('creds');
+        window.location.replace('/');
       }
     });
     window.SessionTimeoutManager.resetTimer();
@@ -1813,9 +1803,9 @@ async function refreshAttendanceStatus() {
             showAlert('Your session expired due to inactivity. Please log in again.', 'warning');
           }
         } else {
-          DOM.loginModal.classList.add('active');
-          switchAuthTab('signin');
-          switchSignInMethod('creds');
+          fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
+            window.location.replace('/');
+          });
         }
       }
       return;

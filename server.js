@@ -24,7 +24,8 @@ const path    = require('path');
 const fs      = require('fs');
 
 const apiRouter = require('./src/routes/api');
-const { requireAuthenticatedUser } = require('./src/middleware/auth_middleware');
+const { extractToken } = require('./src/middleware/auth_middleware');
+const sessionService = require('./src/services/session_service');
 const requestContextMiddleware = require('./src/middleware/request_context');
 const { securityResponseHeaders, validateRequestHeaders } = require('./src/middleware/security_headers');
 const { csrfProtection } = require('./src/middleware/csrf_middleware');
@@ -72,6 +73,69 @@ app.use('/uploads', (req, res) => {
     error: 'Forbidden: Direct static uploads access is disabled. Use authorized API endpoints (/api/attendance/:id/photo/:type).'
   });
 });
+// Server-side HTML & script authentication gates:
+// Never serve authenticated portal HTML/JS to unauthenticated browsers.
+function sendNoStoreFile(res, filePath) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  return res.sendFile(filePath);
+}
+
+async function getValidPageSession(req, expectedType = null) {
+  const token = extractToken(req);
+  if (!token) return null;
+  try {
+    const verification = await sessionService.verifySessionState(token, { touch: false });
+    const session = verification && verification.session;
+    if (!session) return null;
+    if (expectedType && session.session_type !== expectedType) return null;
+    return session;
+  } catch (_) {
+    return null;
+  }
+}
+
+app.get(['/', '/index.html'], async (req, res) => {
+  const session = await getValidPageSession(req, 'employee');
+  return sendNoStoreFile(
+    res,
+    path.join(__dirname, session ? 'public/index.html' : 'public/login.html')
+  );
+});
+
+app.get(['/admin', '/admin/', '/admin.html'], async (req, res) => {
+  const session = await getValidPageSession(req, 'admin');
+  return sendNoStoreFile(
+    res,
+    path.join(__dirname, session ? 'public/admin.html' : 'public/admin-login.html')
+  );
+});
+
+app.get('/app.js', async (req, res) => {
+  const session = await getValidPageSession(req, 'employee');
+  if (!session) {
+    return res.status(401).type('application/javascript').send('// Authentication required.');
+  }
+  return sendNoStoreFile(res, path.join(__dirname, 'public/app.js'));
+});
+
+app.get('/admin.js', async (req, res) => {
+  const session = await getValidPageSession(req, 'admin');
+  if (!session) {
+    return res.status(401).type('application/javascript').send('// Administrator authentication required.');
+  }
+  return sendNoStoreFile(res, path.join(__dirname, 'public/admin.js'));
+});
+
+app.get('/ems_client.js', async (req, res) => {
+  const session = await getValidPageSession(req);
+  if (!session) {
+    return res.status(401).type('application/javascript').send('// Authentication required.');
+  }
+  return sendNoStoreFile(res, path.join(__dirname, 'public/ems_client.js'));
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/ems', express.static(path.join(__dirname, 'ems/public')));
 
@@ -94,12 +158,23 @@ try {
 }
 app.use('/api', apiRouter);
 
-// Fallback to employee portal
-app.use((req, res) => {
-  if (req.path.startsWith('/admin')) {
-    return res.sendFile(path.join(__dirname, 'public/admin.html'));
+// Fallback to auth-gated portal pages
+app.use(async (req, res) => {
+  if (req.path.startsWith('/api')) {
+    return res.status(404).json({ success: false, error: 'API endpoint not found.' });
   }
-  res.sendFile(path.join(__dirname, 'public/index.html'));
+  if (req.path.startsWith('/admin')) {
+    const session = await getValidPageSession(req, 'admin');
+    return sendNoStoreFile(
+      res,
+      path.join(__dirname, session ? 'public/admin.html' : 'public/admin-login.html')
+    );
+  }
+  const session = await getValidPageSession(req, 'employee');
+  return sendNoStoreFile(
+    res,
+    path.join(__dirname, session ? 'public/index.html' : 'public/login.html')
+  );
 });
 
 // Error handling middleware (masks internal details in production)

@@ -194,7 +194,9 @@ async function initAuth() {
   }
   localStorage.removeItem('apex_employer_admin_session');
   currentEmployerSession = null;
-  showAdminLoginModal();
+  fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
+    window.location.replace('/admin.html');
+  });
 }
 
 function showAdminLoginModal(msg) {
@@ -305,7 +307,7 @@ async function handleAdminLogout() {
     window.SessionTimeoutManager.handleManualLogout();
   }
 
-  showAdminLoginModal();
+  window.location.replace('/admin.html');
 }
 
 function setupLoggedInAdmin(session) {
@@ -324,12 +326,12 @@ function setupLoggedInAdmin(session) {
       onExpired: function() {
         localStorage.removeItem('apex_employer_admin_session');
         currentEmployerSession = null;
-        showAdminLoginModal('Your session expired due to inactivity. Please sign in again.');
+        window.location.replace('/admin.html');
       },
       onLogout: function() {
         localStorage.removeItem('apex_employer_admin_session');
         currentEmployerSession = null;
-        showAdminLoginModal();
+        window.location.replace('/admin.html');
       }
     });
     window.SessionTimeoutManager.resetTimer();
@@ -397,8 +399,10 @@ async function adminFetch(url, options = {}) {
         showAdminLoginModal('Your session expired due to inactivity. Please sign in again.');
       }
     } else {
-      // SESSION_INVALID, UNAUTHENTICATED, etc. Show normal login modal without expired popup
-      showAdminLoginModal();
+      // SESSION_INVALID, UNAUTHENTICATED, etc. Evict protected DOM by reloading to server login gate
+      fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
+        window.location.replace('/admin.html');
+      });
     }
     throw new Error('401 Unauthorized');
   }
