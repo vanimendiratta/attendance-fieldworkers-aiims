@@ -417,6 +417,16 @@
   display: flex;
 }
 
+#loginModal.camera-overlay-backdrop {
+  background-color: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#loginModal .auth-dialog-box {
+  border: 1px solid var(--color-border-default);
+}
+
 .camera-dialog-box {
   background-color: #ffffff;
   border-radius: var(--radius-xl);

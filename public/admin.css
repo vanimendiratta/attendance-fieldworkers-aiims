@@ -717,6 +717,15 @@ table.data-table tbody tr:hover {
   display: flex;
 }
 
+#adminLoginModal.auth-modal-backdrop,
+#adminOtpModal.auth-modal-backdrop,
+#adminRecoveryCodeModal.auth-modal-backdrop,
+#admin2faSetupModal.auth-modal-backdrop {
+  background-color: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .auth-modal-dialog {
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);

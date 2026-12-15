@@ -82,8 +82,8 @@
     overlay.style.left = '0';
     overlay.style.width = '100vw';
     overlay.style.height = '100vh';
-    overlay.style.backgroundColor = 'rgba(15, 23, 42, 0.75)';
-    overlay.style.backdropFilter = 'blur(6px)';
+    overlay.style.backgroundColor = '#ffffff';
+    overlay.style.backdropFilter = 'none';
     overlay.style.display = 'flex';
     overlay.style.alignItems = 'center';
     overlay.style.justifyContent = 'center';
