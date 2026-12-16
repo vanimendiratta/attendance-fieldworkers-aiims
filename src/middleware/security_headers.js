@@ -7,15 +7,48 @@
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://checkin-checkout-aiims.netlify.app',
   'https://attendance-fieldworkers-aiims.onrender.com',
+  'https://attdcder.aiims.edu',
+  'https://etfdcder.aiims.edu',
   'http://localhost:3000',
   'http://127.0.0.1:3000'
 ];
 
 function getEffectiveAllowedOrigins() {
   if (process.env.ALLOWED_ORIGINS) {
-    return process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim().toLowerCase());
+    return process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim().toLowerCase()).filter(Boolean);
   }
   return DEFAULT_ALLOWED_ORIGINS.map(o => o.toLowerCase());
+}
+
+/**
+ * Validate whether an incoming Origin header is trusted for CORS/credentials.
+ */
+function isTrustedOrigin(req, origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  let originUrl;
+  try {
+    originUrl = new URL(origin);
+  } catch (_) {
+    return false;
+  }
+
+  const normalizedOrigin = originUrl.origin.toLowerCase();
+  const allowed = getEffectiveAllowedOrigins();
+  if (allowed.includes(normalizedOrigin) || DEFAULT_ALLOWED_ORIGINS.map(o => o.toLowerCase()).includes(normalizedOrigin)) {
+    return true;
+  }
+
+  const host = String(req.headers['host'] || '').trim().toLowerCase();
+  if (host && originUrl.host.toLowerCase() === host) {
+    return true;
+  }
+
+  const isProd = (process.env.NODE_ENV || process.env.APP_ENV || '').toLowerCase().trim() === 'production';
+  if (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin)) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -28,7 +61,11 @@ function securityResponseHeaders(req, res, next) {
   res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(), payment=()');
 
   const isProd = (process.env.NODE_ENV || process.env.APP_ENV || '').toLowerCase().trim() === 'production';
-  if (isProd) {
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const isHttps = Boolean(req.secure || fwdProto === 'https');
+  const hostHeader = String(req.headers['host'] || '').split(':')[0].trim().toLowerCase();
+  const isLocalHost = !hostHeader || hostHeader === 'localhost' || hostHeader === '127.0.0.1' || hostHeader === '::1';
+  if (isProd || isHttps || !isLocalHost) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
 
@@ -86,5 +123,6 @@ function validateRequestHeaders(req, res, next) {
 module.exports = {
   securityResponseHeaders,
   validateRequestHeaders,
-  getEffectiveAllowedOrigins
+  getEffectiveAllowedOrigins,
+  isTrustedOrigin
 };

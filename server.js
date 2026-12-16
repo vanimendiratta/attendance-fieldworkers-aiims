@@ -27,7 +27,7 @@ const apiRouter = require('./src/routes/api');
 const { extractToken } = require('./src/middleware/auth_middleware');
 const sessionService = require('./src/services/session_service');
 const requestContextMiddleware = require('./src/middleware/request_context');
-const { securityResponseHeaders, validateRequestHeaders } = require('./src/middleware/security_headers');
+const { securityResponseHeaders, validateRequestHeaders, isTrustedOrigin } = require('./src/middleware/security_headers');
 const { csrfProtection } = require('./src/middleware/csrf_middleware');
 
 const app  = express();
@@ -39,10 +39,13 @@ app.use(requestContextMiddleware);
 // Enterprise Security Headers & Request Content-Type / Header Spoofing Validation
 app.use(securityResponseHeaders);
 
-// Configure CORS — allow all origins globally
-app.use(cors({
-  origin: true,
-  credentials: true
+// Configure CORS — strictly validate Origin against allowlist and same-host (never reflect arbitrary origins)
+app.use(cors((req, callback) => {
+  const origin = req.headers['origin'];
+  if (origin && isTrustedOrigin(req, origin)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  return callback(null, { origin: false, credentials: false });
 }));
 
 app.use(express.json({ limit: '20mb' }));
