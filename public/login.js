@@ -432,7 +432,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
 
         stopSignupCamera();
-        window.location.replace('/');
+        window.location.replace(window.appUrl ? window.appUrl('/') : './');
       } catch (_) {
         showError('Connection error.');
         submitBtn.disabled = false;
@@ -528,7 +528,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         localStorage.setItem('apex_employee_session', JSON.stringify(sessionData));
         stopSignupCamera();
-        window.location.replace('/');
+        window.location.replace(window.appUrl ? window.appUrl('/') : './');
       } catch (err) {
         showError('Connection error during registration: ' + err.message);
         submitBtn.disabled = false;

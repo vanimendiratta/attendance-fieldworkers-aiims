@@ -1024,7 +1024,8 @@ async function renderAdminAllRequestsView(container) {
 }
 
 function downloadEmsRequestsCsv() {
-  window.open('/api/admin/leaves/export.csv', '_blank');
+  const url = (typeof window.appUrl === 'function') ? window.appUrl('/api/admin/leaves/export.csv') : '/api/admin/leaves/export.csv';
+  window.open(url, '_blank');
 }
 
 /* 4. Admin Staff Balances & Ledger Adjustments */

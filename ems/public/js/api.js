@@ -37,7 +37,11 @@ const API = {
   },
 
   async request(endpoint, options = {}) {
-    const url = `/api${endpoint}`;
+    const p = (window.location && window.location.pathname) || '/';
+    const emsMatch = p.match(/^(.*)\/ems(?:\/.*)?$/);
+    const basePrefix = emsMatch ? emsMatch[1].replace(/\/+$/, '') : '';
+    const apiPrefix = emsMatch ? `${basePrefix}/api/ems` : '/api';
+    const url = `${apiPrefix}${endpoint}`;
     const headers = {
       'Content-Type': 'application/json',
       ...options.headers

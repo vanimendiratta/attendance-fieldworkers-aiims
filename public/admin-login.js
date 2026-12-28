@@ -23,7 +23,7 @@ function saveSessionAndRedirect(data) {
     employer_id: data.employer.id
   };
   localStorage.setItem('apex_employer_admin_session', JSON.stringify(session));
-  window.location.replace('/admin.html');
+  window.location.replace(window.appUrl ? window.appUrl('/admin.html') : 'admin.html');
 }
 
 document.addEventListener('DOMContentLoaded', () => {

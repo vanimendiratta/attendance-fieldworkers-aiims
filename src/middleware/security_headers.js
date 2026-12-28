@@ -9,6 +9,8 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'https://attendance-fieldworkers-aiims.onrender.com',
   'https://attdcder.aiims.edu',
   'https://etfdcder.aiims.edu',
+  'https://nohs.aiims.edu.in',
+  'http://nohs.aiims.edu.in',
   'http://localhost:3000',
   'http://127.0.0.1:3000'
 ];

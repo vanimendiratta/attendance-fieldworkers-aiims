@@ -195,7 +195,7 @@ async function initAuth() {
   localStorage.removeItem('apex_employer_admin_session');
   currentEmployerSession = null;
   fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
-    window.location.replace('/admin.html');
+    window.location.replace(window.appUrl ? window.appUrl('/admin.html') : 'admin.html');
   });
 }
 
@@ -307,7 +307,7 @@ async function handleAdminLogout() {
     window.SessionTimeoutManager.handleManualLogout();
   }
 
-  window.location.replace('/admin.html');
+  window.location.replace(window.appUrl ? window.appUrl('/admin.html') : 'admin.html');
 }
 
 function setupLoggedInAdmin(session) {
@@ -326,12 +326,12 @@ function setupLoggedInAdmin(session) {
       onExpired: function() {
         localStorage.removeItem('apex_employer_admin_session');
         currentEmployerSession = null;
-        window.location.replace('/admin.html');
+        window.location.replace(window.appUrl ? window.appUrl('/admin.html') : 'admin.html');
       },
       onLogout: function() {
         localStorage.removeItem('apex_employer_admin_session');
         currentEmployerSession = null;
-        window.location.replace('/admin.html');
+        window.location.replace(window.appUrl ? window.appUrl('/admin.html') : 'admin.html');
       }
     });
     window.SessionTimeoutManager.resetTimer();
@@ -368,10 +368,11 @@ function getAuthHeaders() {
 function getAuthenticatedPhotoUrl(url) {
   if (!url || typeof url !== 'string') return '';
   if (url.startsWith('data:')) return url;
+  const resolved = (typeof window.appUrl === 'function') ? window.appUrl(url) : url;
   const token = currentEmployerSession?.token;
-  if (!token) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
+  if (!token) return resolved;
+  const sep = resolved.includes('?') ? '&' : '?';
+  return `${resolved}${sep}token=${encodeURIComponent(token)}`;
 }
 
 /**
@@ -401,7 +402,7 @@ async function adminFetch(url, options = {}) {
     } else {
       // SESSION_INVALID, UNAUTHENTICATED, etc. Evict protected DOM by reloading to server login gate
       fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
-        window.location.replace('/admin.html');
+        window.location.replace(window.appUrl ? window.appUrl('/admin.html') : 'admin.html');
       });
     }
     throw new Error('401 Unauthorized');

@@ -5,21 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Attendance Operations | AIIMS</title>
   <meta name="description" content="AIIMS verified real-time photo and geolocation attendance monitoring dashboard.">
-  <link rel="stylesheet" href="/admin.css?v=6">
-  <link rel="stylesheet" href="/ems.css?v=1">
-  <link rel="stylesheet" href="/searchable_select.css?v=1">
-  <link rel="stylesheet" href="/validation_helper.css?v=1">
+  <script src="base_path.js?v=1"></script>
+  <link rel="stylesheet" href="admin.css?v=7">
+  <link rel="stylesheet" href="ems.css?v=1">
+  <link rel="stylesheet" href="searchable_select.css?v=1">
+  <link rel="stylesheet" href="validation_helper.css?v=1">
   <!-- Dynamic Indian States & Districts Map -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <!-- Client-side States & Districts Dictionary, Searchable Select & Validation -->
-  <script src="/states_districts_client.js?v=6"></script>
-  <script src="/searchable_select.js?v=1"></script>
-  <script src="/validation_helper.js?v=1"></script>
+  <script src="states_districts_client.js?v=6"></script>
+  <script src="searchable_select.js?v=1"></script>
+  <script src="validation_helper.js?v=1"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <!-- Unified SVG Iconography System -->
-  <script src="/icons.js?v=2"></script>
-  <script src="/ems_client.js?v=1"></script>
+  <script src="icons.js?v=2"></script>
+  <script src="ems_client.js?v=2"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%232563eb%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z%22/><path d=%22m9 12 2 2 4-4%22/></svg>">
 </head>
 <body class="admin-body">
@@ -158,7 +159,7 @@
           </div>
 
           <!-- Switch to Employee Portal -->
-          <a href="/" class="btn btn-secondary" style="font-size: 12px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
+          <a href="./" class="btn btn-secondary" style="font-size: 12px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
             <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
             <span>Employee Portal</span>
           </a>
@@ -195,7 +196,7 @@
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg></span>
                 <span>Refresh</span>
               </button>
-              <a href="/api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
+              <a href="api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
                 <span>Export REDCap CSV</span>
               </a>
@@ -976,7 +977,7 @@
               <p style="font-size: 13px; color: var(--color-text-tertiary); margin-bottom: 16px;">
                 Export attendance telemetry and data dictionary synchronized with REDCap for payroll and administrative verification.
               </p>
-              <a href="/api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="font-size: 13px; display: inline-flex; align-items: center; gap: 6px;">
+              <a href="api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="font-size: 13px; display: inline-flex; align-items: center; gap: 6px;">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>Download REDCap CSV</span>
               </a>
@@ -1195,7 +1196,7 @@
                 <h3 class="surface-card-title">REDCap Electronic Data Capture (EDC) Gateway</h3>
                 <p style="font-size: 12px; color: var(--color-text-tertiary);">All 22 attendance fields are synchronized to backend REDCap</p>
               </div>
-              <a href="/api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="font-size: 12px; display: inline-flex; align-items: center; gap: 6px;">
+              <a href="api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="font-size: 12px; display: inline-flex; align-items: center; gap: 6px;">
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
                 <span>Download Data Dictionary CSV</span>
               </a>
@@ -1942,9 +1943,9 @@
     </div>
   </div>
 
-  <script src="/confirm_modal.js?v=1"></script>
-  <script src="/session_timeout.js?v=2"></script>
-  <script src="/admin.js?v=13"></script>
+  <script src="confirm_modal.js?v=1"></script>
+  <script src="session_timeout.js?v=3"></script>
+  <script src="admin.js?v=14"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

@@ -46,10 +46,13 @@ function shouldUseSecureCookie(req) {
   return origin.startsWith('https://');
 }
 
+const { getCookiePath } = require('../utils/base_path');
+
 function setSessionCookie(res, req, token) {
+  const cookiePath = getCookiePath(req);
   res.setHeader(
     'Set-Cookie',
-    `attendance_session=${token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${shouldUseSecureCookie(req) ? '; Secure' : ''}`
+    `attendance_session=${token}; Path=${cookiePath}; Max-Age=1800; HttpOnly; SameSite=Lax${shouldUseSecureCookie(req) ? '; Secure' : ''}`
   );
 }
 
@@ -109,6 +112,7 @@ router.get('/csrf-token', (req, res) => {
   const sessionId = req.session ? (req.session.id || req.session.user_id) : 'anon';
   const token = generateCsrfToken(sessionId);
   res.cookie('XSRF-TOKEN', token, {
+    path: getCookiePath(req),
     sameSite: 'lax',
     secure: shouldUseSecureCookie(req),
     httpOnly: false
@@ -1572,7 +1576,14 @@ router.post('/auth/logout', async (req, res) => {
     if (employeeId || employerId) {
       attendanceService.logAudit('USER_LOGOUT', employeeId || null, employerId || null, 'LOGOUT', 'SUCCESS', {}, clientIp, userAgent);
     }
-    res.setHeader('Set-Cookie', 'attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+    const cookiePath = getCookiePath(req);
+    const clearedCookies = cookiePath !== '/'
+      ? [
+          `attendance_session=; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=0`,
+          'attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+        ]
+      : 'attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+    res.setHeader('Set-Cookie', clearedCookies);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
     res.json({ success: true, message: 'Logged out successfully.', code: 'LOGOUT_SUCCESS' });
   } catch (err) { res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message }); }

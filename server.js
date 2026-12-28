@@ -30,8 +30,30 @@ const requestContextMiddleware = require('./src/middleware/request_context');
 const { securityResponseHeaders, validateRequestHeaders, isTrustedOrigin } = require('./src/middleware/security_headers');
 const { csrfProtection } = require('./src/middleware/csrf_middleware');
 
+const { getRequestBasePath, getEnvBasePath } = require('./src/utils/base_path');
+
 const app  = express();
 const PORT = process.env.PORT || 3000;
+
+// Subpath support (e.g., /attdnohs behind Apache ProxyPass or unstripped reverse proxies)
+app.use((req, res, next) => {
+  const basePath = getRequestBasePath(req);
+  req.appBasePath = basePath;
+  const envBase = getEnvBasePath();
+  if (envBase) {
+    const cleanOrig = (req.originalUrl || req.url || '').split('?')[0];
+    if (req.method === 'GET' && cleanOrig === envBase) {
+      const qs = (req.originalUrl || req.url || '').includes('?')
+        ? (req.originalUrl || req.url).slice((req.originalUrl || req.url).indexOf('?'))
+        : '';
+      return res.redirect(301, `${envBase}/${qs}`);
+    }
+    if (req.url === envBase || req.url.startsWith(`${envBase}/`) || req.url.startsWith(`${envBase}?`)) {
+      req.url = req.url.slice(envBase.length) || '/';
+    }
+  }
+  next();
+});
 
 // Request Context & Distributed Tracing (X-Request-Id)
 app.use(requestContextMiddleware);
@@ -78,10 +100,23 @@ app.use('/uploads', (req, res) => {
 });
 // Server-side HTML & script authentication gates:
 // Never serve authenticated portal HTML/JS to unauthenticated browsers.
-function sendNoStoreFile(res, filePath) {
+function sendNoStoreFile(res, filePath, basePath = '') {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
+  if (basePath && filePath.endsWith('.html')) {
+    return fs.readFile(filePath, 'utf8', (err, html) => {
+      if (err) {
+        return res.status(500).send('Unable to load page.');
+      }
+      const baseScript = `<script>window.__APP_BASE_PATH__=${JSON.stringify(basePath)};</script>`;
+      const injected = html.includes('<head>')
+        ? html.replace('<head>', `<head>\n  ${baseScript}`)
+        : `${baseScript}\n${html}`;
+      res.type('html');
+      return res.send(injected);
+    });
+  }
   return res.sendFile(filePath);
 }
 
@@ -103,15 +138,21 @@ app.get(['/', '/index.html'], async (req, res) => {
   const session = await getValidPageSession(req, 'employee');
   return sendNoStoreFile(
     res,
-    path.join(__dirname, session ? 'public/index.html' : 'public/login.html')
+    path.join(__dirname, session ? 'public/index.html' : 'public/login.html'),
+    req.appBasePath
   );
 });
 
 app.get(['/admin', '/admin/', '/admin.html'], async (req, res) => {
+  if (req.path === '/admin/') {
+    const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    return res.redirect(302, req.appBasePath ? `${req.appBasePath}/admin.html${qs}` : `../admin.html${qs}`);
+  }
   const session = await getValidPageSession(req, 'admin');
   return sendNoStoreFile(
     res,
-    path.join(__dirname, session ? 'public/admin.html' : 'public/admin-login.html')
+    path.join(__dirname, session ? 'public/admin.html' : 'public/admin-login.html'),
+    req.appBasePath
   );
 });
 
@@ -140,6 +181,14 @@ app.get('/ems_client.js', async (req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/ems', (req, res, next) => {
+  const cleanPath = (req.url || '').split('?')[0];
+  if (cleanPath === '/ems') {
+    const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    return res.redirect(302, req.appBasePath ? `${req.appBasePath}/ems/${qs}` : `ems/${qs}`);
+  }
+  next();
+});
 app.use('/ems', express.static(path.join(__dirname, 'ems/public')));
 
 // Ensure EMS database is migrated and master policies are seeded
@@ -170,13 +219,15 @@ app.use(async (req, res) => {
     const session = await getValidPageSession(req, 'admin');
     return sendNoStoreFile(
       res,
-      path.join(__dirname, session ? 'public/admin.html' : 'public/admin-login.html')
+      path.join(__dirname, session ? 'public/admin.html' : 'public/admin-login.html'),
+      req.appBasePath
     );
   }
   const session = await getValidPageSession(req, 'employee');
   return sendNoStoreFile(
     res,
-    path.join(__dirname, session ? 'public/index.html' : 'public/login.html')
+    path.join(__dirname, session ? 'public/index.html' : 'public/login.html'),
+    req.appBasePath
   );
 });
 
@@ -231,16 +282,19 @@ if (require.main === module) {
     } catch (_) {}
   }
 
-  const server = app.listen(PORT, () => {
+  const HOST = (process.env.HOST || '').trim();
+  const displayHost = HOST || 'localhost';
+  const onListen = () => {
     console.log(`=======================================================`);
     console.log(`🚀 AIIMS CDER Real-Time Attendance & EMS System`);
-    console.log(`📡 Server listening on http://localhost:${PORT}`);
-    console.log(`📱 Attendance Portal:   http://localhost:${PORT}`);
-    console.log(`🛡️ Attendance Admin:    http://localhost:${PORT}/admin.html`);
-    console.log(`🏖️ EMS Leave Portal:    http://localhost:${PORT}/ems`);
-    console.log(`📋 EMS Admin Portal:    http://localhost:${PORT}/ems/admin.html`);
+    console.log(`📡 Server listening on http://${displayHost}:${PORT}`);
+    console.log(`📱 Attendance Portal:   http://${displayHost}:${PORT}`);
+    console.log(`🛡️ Attendance Admin:    http://${displayHost}:${PORT}/admin.html`);
+    console.log(`🏖️ EMS Leave Portal:    http://${displayHost}:${PORT}/ems`);
+    console.log(`📋 EMS Admin Portal:    http://${displayHost}:${PORT}/ems/admin.html`);
     console.log(`=======================================================`);
-  });
+  };
+  const server = HOST ? app.listen(PORT, HOST, onListen) : app.listen(PORT, onListen);
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

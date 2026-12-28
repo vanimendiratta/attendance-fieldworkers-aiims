@@ -698,7 +698,7 @@ async function checkSession() {
   localStorage.removeItem('apex_employee_session');
   state.sessionToken = null;
   fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
-    window.location.replace('/');
+    window.location.replace(window.appUrl ? window.appUrl('/') : './');
   });
 }
 
@@ -1666,7 +1666,7 @@ DOM.btnLogoutEmployee.addEventListener('click', async () => {
     window.SessionTimeoutManager.handleManualLogout();
   }
 
-  window.location.replace('/');
+  window.location.replace(window.appUrl ? window.appUrl('/') : './');
 });
 
 function setupLoggedInState(sessionData) {
@@ -1691,7 +1691,7 @@ function setupLoggedInState(sessionData) {
         state.activeSession = null;
         clearInterval(state.workTimerInterval);
         clearInterval(state.breakTimerInterval);
-        window.location.replace('/');
+        window.location.replace(window.appUrl ? window.appUrl('/') : './');
       },
       onLogout: function() {
         localStorage.removeItem('apex_employee_session');
@@ -1700,7 +1700,7 @@ function setupLoggedInState(sessionData) {
         state.activeSession = null;
         clearInterval(state.workTimerInterval);
         clearInterval(state.breakTimerInterval);
-        window.location.replace('/');
+        window.location.replace(window.appUrl ? window.appUrl('/') : './');
       }
     });
     window.SessionTimeoutManager.resetTimer();
@@ -1804,7 +1804,7 @@ async function refreshAttendanceStatus() {
           }
         } else {
           fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {}).finally(() => {
-            window.location.replace('/');
+            window.location.replace(window.appUrl ? window.appUrl('/') : './');
           });
         }
       }

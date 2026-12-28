@@ -155,7 +155,10 @@
     } catch (_) {}
 
     try {
-      const logoutUrl = currentConfig.appType === 'ems' ? '/api/auth/logout' : '/api/auth/logout';
+      const p = (window.location && window.location.pathname) || '/';
+      const emsMatch = p.match(/^(.*)\/ems(?:\/.*)?$/);
+      const basePrefix = emsMatch ? emsMatch[1].replace(/\/+$/, '') : '';
+      const logoutUrl = emsMatch ? (basePrefix + '/api/auth/logout') : '/api/auth/logout';
       fetch(logoutUrl, { method: 'POST', keepalive: true }).catch(function() {});
     } catch (_) {}
 
@@ -191,14 +194,18 @@
       }
     }
 
-    let statusUrl = '/api/auth/session/status';
+    const p = (window.location && window.location.pathname) || '/';
+    const emsMatch = p.match(/^(.*)\/ems(?:\/.*)?$/);
+    const basePrefix = emsMatch ? emsMatch[1].replace(/\/+$/, '') : '';
+    const apiRoot = basePrefix + '/api';
+    let statusUrl = apiRoot + '/auth/session/status';
     let headers = {
       'X-Background-Request': 'true',
       'X-Session-Touch': 'false'
     };
 
     if (currentConfig.appType === 'ems') {
-      statusUrl = '/api/auth/me';
+      statusUrl = emsMatch ? (basePrefix + '/api/ems/auth/me') : '/api/auth/me';
       const emsToken = localStorage.getItem('ems_token');
       if (emsToken) headers['Authorization'] = 'Bearer ' + emsToken;
     } else if (currentConfig.appType === 'admin') {
