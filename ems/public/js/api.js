@@ -50,6 +50,22 @@ const API = {
     const token = this.getToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
+    } else {
+      const method = (options.method || 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !headers['X-CSRF-Token'] && !headers['X-XSRF-Token']) {
+        const xsrfMatch = (document.cookie || '').match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+        let csrfToken = xsrfMatch ? decodeURIComponent(xsrfMatch[1]) : '';
+        if (!csrfToken) {
+          try {
+            const csrfRes = await fetch(`${basePrefix}/api/csrf-token`, { credentials: 'same-origin' });
+            const csrfData = await csrfRes.json().catch(() => ({}));
+            csrfToken = csrfData.csrfToken || '';
+          } catch (_) {}
+        }
+        if (csrfToken) {
+          headers['X-CSRF-Token'] = csrfToken;
+        }
+      }
     }
 
     try {

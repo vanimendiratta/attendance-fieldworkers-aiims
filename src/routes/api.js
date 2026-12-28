@@ -50,10 +50,17 @@ const { getCookiePath } = require('../utils/base_path');
 
 function setSessionCookie(res, req, token) {
   const cookiePath = getCookiePath(req);
-  res.setHeader(
-    'Set-Cookie',
-    `attendance_session=${token}; Path=${cookiePath}; Max-Age=1800; HttpOnly; SameSite=Lax${shouldUseSecureCookie(req) ? '; Secure' : ''}`
-  );
+  const secureFlag = shouldUseSecureCookie(req) ? '; Secure' : '';
+  const mainCookie = `attendance_session=${token}; Path=${cookiePath}; Max-Age=1800; HttpOnly; SameSite=Lax${secureFlag}`;
+  if (cookiePath !== '/') {
+    // Clear any legacy root-scoped session cookie so it cannot shadow the subpath cookie
+    res.setHeader('Set-Cookie', [
+      `attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
+      mainCookie
+    ]);
+    return;
+  }
+  res.setHeader('Set-Cookie', mainCookie);
 }
 
 function handleApiError(res, req, err, defaultMsg = 'Internal server error') {

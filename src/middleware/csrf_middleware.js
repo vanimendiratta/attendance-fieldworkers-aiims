@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { getEffectiveAllowedOrigins } = require('./security_headers');
+const { isTrustedOrigin } = require('./security_headers');
 
 const CSRF_SECRET = process.env.CSRF_SECRET || process.env.JWT_SECRET || 'aiims-cder-secure-csrf-salt-2026';
 
@@ -71,23 +71,11 @@ function csrfProtection(req, res, next) {
   // 1. Origin / Referer Validation (Anti-Cross-Origin Forgery)
   const origin = req.headers['origin'];
   const referer = req.headers['referer'];
-  const host = req.headers['host'];
-  const allowed = getEffectiveAllowedOrigins();
 
   if (origin) {
+    let originUrl;
     try {
-      const originUrl = new URL(origin);
-      const originNormalized = originUrl.origin.toLowerCase();
-      const isAllowedOrigin = allowed.some(a => originNormalized === a || originNormalized.endsWith(a.replace(/^https?:\/\//, '')));
-      const isSameHost = host && originUrl.host.toLowerCase() === host.toLowerCase();
-
-      if (!isAllowedOrigin && !isSameHost) {
-        return res.status(403).json({
-          success: false,
-          error: `Cross-Site Request Forgery blocked: Untrusted Origin '${origin}'.`,
-          code: 'CSRF_ORIGIN_DENIED'
-        });
-      }
+      originUrl = new URL(origin);
     } catch (_) {
       return res.status(403).json({
         success: false,
@@ -95,14 +83,18 @@ function csrfProtection(req, res, next) {
         code: 'CSRF_MALFORMED_ORIGIN'
       });
     }
+
+    if (!isTrustedOrigin(req, originUrl.origin)) {
+      return res.status(403).json({
+        success: false,
+        error: `Cross-Site Request Forgery blocked: Untrusted Origin '${origin}'.`,
+        code: 'CSRF_ORIGIN_DENIED'
+      });
+    }
   } else if (referer) {
     try {
       const refererUrl = new URL(referer);
-      const refererOrigin = refererUrl.origin.toLowerCase();
-      const isAllowedReferer = allowed.some(a => refererOrigin === a || refererOrigin.endsWith(a.replace(/^https?:\/\//, '')));
-      const isSameHost = host && refererUrl.host.toLowerCase() === host.toLowerCase();
-
-      if (!isAllowedReferer && !isSameHost) {
+      if (!isTrustedOrigin(req, refererUrl.origin)) {
         return res.status(403).json({
           success: false,
           error: `Cross-Site Request Forgery blocked: Untrusted Referer '${referer}'.`,
