@@ -166,6 +166,11 @@ HOST=127.0.0.1
 PORT=3000
 APP_BASE_PATH=/attdnohs
 ```
+Optional signup rate-limit overrides (defaults shown; omit unless overriding):
+```ini
+SIGNUP_RATE_LIMIT_WINDOW_MS=900000
+SIGNUP_RATE_LIMIT_MAX_ACCOUNTS=2
+```
 To edit `.env` safely as user `attd`:
 ```bash
 sudo -u attd nano /opt/attdnohs/.env
