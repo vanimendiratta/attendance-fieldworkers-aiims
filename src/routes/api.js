@@ -641,6 +641,18 @@ router.get('/auth/employee/check-id', async (req, res) => {
 // ---------------------------------------------------------------------------
 // 4a. Employee Sign Up
 // ---------------------------------------------------------------------------
+function sendSignupRateLimitError(res, retryAfterSeconds) {
+  const safeRetry = Math.max(1, retryAfterSeconds || 900);
+  const waitMinutes = Math.max(1, Math.ceil(safeRetry / 60));
+  res.set('Retry-After', String(safeRetry));
+  return res.status(429).json({
+    success: false,
+    code: 'SIGNUP_RATE_LIMIT_EXCEEDED',
+    retry_after_seconds: safeRetry,
+    error: `Account creation limit reached: Only ${authService.signupCreationRateLimiter.maxRequests} accounts can be created from a single IP address in 15 minutes. Please try again in ${waitMinutes} minute(s).`
+  });
+}
+
 router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService.signupRateLimiter, 'Signup'), async (req, res) => {
   try {
     const {
@@ -649,8 +661,15 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
       state, district, password, face_photo, face_descriptor
     } = req.body;
 
-    const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
-    const userAgent = req.headers['user-agent'] || 'Unknown';
+    const clientIp      = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent     = req.headers['user-agent'] || 'Unknown';
+    const creationIpKey = `ip:${authService.getClientIp(req)}`;
+
+    // Enforce per-IP account creation cap (max 2 accounts per IP in 15 minutes)
+    const preQuota = await authService.signupCreationRateLimiter.checkStatus(creationIpKey);
+    if (!preQuota.allowed) {
+      return sendSignupRateLimitError(res, preQuota.retryAfterSeconds);
+    }
 
     if (!name || !name.trim()) return res.status(400).json({ success: false, error: 'Full Name is required.' });
 
@@ -761,6 +780,12 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
 
     const hashedPassword = authService.hashPassword(password);
 
+    const quotaAllowed = await authService.signupCreationRateLimiter.isAllowed(creationIpKey);
+    if (!quotaAllowed) {
+      const currentQuota = await authService.signupCreationRateLimiter.checkStatus(creationIpKey);
+      return sendSignupRateLimitError(res, currentQuota.retryAfterSeconds);
+    }
+
     try {
       await query(
         `INSERT INTO employees
@@ -779,6 +804,7 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
         ]
       );
     } catch (dbErr) {
+      await authService.signupCreationRateLimiter.rollbackLast(creationIpKey);
       // Safe uniqueness conflict handling (handles concurrency race conditions)
       if (dbErr.code === '23505') {
         const detail = (dbErr.detail || '').toLowerCase();
