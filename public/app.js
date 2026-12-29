@@ -478,11 +478,11 @@ function handleGpsError(err) {
   } else if (err?.code === 2) { // POSITION_UNAVAILABLE
     state.currentGps.status = 'POSITION_UNAVAILABLE';
     errorLabel = 'GPS Unavailable';
-    bannerMessage = 'GPS position unavailable. Please check device location settings and move near a window or outdoors.';
+    bannerMessage = 'GPS position unavailable. Please enable Device Location Services / Wi-Fi and move near a window, then tap Retry GPS.';
   } else if (err?.code === 3) { // TIMEOUT
     state.currentGps.status = 'TIMEOUT';
     errorLabel = 'GPS Timed Out';
-    bannerMessage = 'GPS acquisition timed out. Please tap Retry GPS to try again.';
+    bannerMessage = 'GPS acquisition timed out. Please ensure Device Location Services & browser Location permission are enabled, then tap Retry GPS.';
   } else {
     state.currentGps.status = 'ERROR';
   }
@@ -500,26 +500,37 @@ function handleGpsError(err) {
 }
 
 /**
- * Geolocation Sensor Initialization
+ * Acquire live position from navigator.geolocation: try high accuracy first,
+ * and on TIMEOUT (3) or POSITION_UNAVAILABLE (2) fall back once to standard
+ * OS/Wi-Fi geolocation so desktops and indoor devices still acquire a fix.
  */
-function initGeolocation() {
-  if (!('geolocation' in navigator)) {
-    showAlert('Geolocation sensor is not supported by your browser.', 'danger');
-    return;
-  }
-
-  setGpsAcquiringState();
-
+function acquireBrowserPosition(onSuccess, onError, { initialMaximumAge = 0, fallbackMaximumAge = 30000 } = {}) {
   navigator.geolocation.getCurrentPosition(
-    (pos) => handleGpsSuccess(pos),
-    (err) => handleGpsError(err),
+    onSuccess,
+    (highAccErr) => {
+      if (highAccErr && highAccErr.code === 1) {
+        onError(highAccErr);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        onSuccess,
+        (fallbackErr) => onError(fallbackErr || highAccErr),
+        {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: fallbackMaximumAge
+        }
+      );
+    },
     {
       enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 0
+      timeout: 12000,
+      maximumAge: initialMaximumAge
     }
   );
+}
 
+function startGpsWatch() {
   if (gpsWatchId !== null) {
     navigator.geolocation.clearWatch(gpsWatchId);
     gpsWatchId = null;
@@ -539,15 +550,41 @@ function initGeolocation() {
       }
     },
     (err) => {
-      if (!state.currentGps.latitude) {
+      if (!state.currentGps.latitude && err && err.code === 1) {
         handleGpsError(err);
       }
     },
     {
       enableHighAccuracy: true,
-      maximumAge: 5000,
-      timeout: 15000
+      maximumAge: 10000,
+      timeout: 30000
     }
+  );
+}
+
+/**
+ * Geolocation Sensor Initialization
+ */
+function initGeolocation() {
+  if (!('geolocation' in navigator)) {
+    showAlert('Geolocation sensor is not supported by your browser.', 'danger');
+    return;
+  }
+
+  setGpsAcquiringState();
+
+  acquireBrowserPosition(
+    (pos) => {
+      handleGpsSuccess(pos);
+      startGpsWatch();
+    },
+    (err) => {
+      handleGpsError(err);
+      if (!err || err.code !== 1) {
+        startGpsWatch();
+      }
+    },
+    { initialMaximumAge: 5000, fallbackMaximumAge: 30000 }
   );
 
   if (DOM.btnRetryGps) {
@@ -566,17 +603,13 @@ function requestFreshGpsFix(isManualRetry = false) {
     showAlert('Geolocation sensor is not supported by your browser.', 'danger');
     return;
   }
-  if (isAcquiringGps) return;
+  if (isAcquiringGps && !isManualRetry) return;
   setGpsAcquiringState();
 
-  navigator.geolocation.getCurrentPosition(
+  acquireBrowserPosition(
     (pos) => handleGpsSuccess(pos),
     (err) => handleGpsError(err),
-    {
-      enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 0
-    }
+    { initialMaximumAge: 0, fallbackMaximumAge: 10000 }
   );
 }
 window.retryGpsFix = () => requestFreshGpsFix(true);
@@ -2111,13 +2144,7 @@ function captureHotelGpsLocation() {
   if (btnCapture) btnCapture.disabled = true;
   if (btnText) btnText.textContent = 'Acquiring GPS...';
 
-  const options = {
-    enableHighAccuracy: true,
-    timeout: 12000,
-    maximumAge: 0 // Fresh reading, no cached positions
-  };
-
-  navigator.geolocation.getCurrentPosition(
+  acquireBrowserPosition(
     (pos) => {
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
@@ -2197,7 +2224,7 @@ function captureHotelGpsLocation() {
       } else if (err.code === 2) { // POSITION_UNAVAILABLE
         msg = 'Location unavailable. Please check that GPS/Location Services are turned ON and retry near a window.';
       } else if (err.code === 3) { // TIMEOUT
-        msg = 'GPS signal acquisition timed out. Please retry outdoors or in an open area with good reception.';
+        msg = 'GPS signal acquisition timed out. Please check Device Location Services and retry near a window or outdoors.';
       }
 
       if (DOM.textHotelGpsDisplay) {
@@ -2205,7 +2232,7 @@ function captureHotelGpsLocation() {
       }
       showAlert(msg, 'danger');
     },
-    options
+    { initialMaximumAge: 0, fallbackMaximumAge: 10000 }
   );
 }
 
