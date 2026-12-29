@@ -2961,7 +2961,7 @@ function renderShiftCompletedState(record, isCompletedToday = false) {
 /**
  * Main Attendance Button Action (Check In or Check Out)
  */
-DOM.btnMainAttendanceAction.addEventListener('click', () => {
+DOM.btnMainAttendanceAction.addEventListener('click', async () => {
   if (!state.currentEmployee) {
     DOM.loginModal.classList.add('active');
     return;
@@ -2978,6 +2978,17 @@ DOM.btnMainAttendanceAction.addEventListener('click', () => {
   if (!isCheckout && state.currentStatus !== 'NOT_CHECKED_IN') {
     showAlert('Without check-in, check-out cannot be done. Please check in first.', 'danger');
     return;
+  }
+
+  if (isCheckout && typeof window.showConfirmModal === 'function') {
+    const confirmed = await window.showConfirmModal({
+      title: 'Confirm Check-Out',
+      message: 'Are you sure you want to check out? Completing check-out will close your shift for today.',
+      confirmText: 'Yes, Check Out',
+      cancelText: 'Cancel',
+      variant: 'warning'
+    });
+    if (!confirmed) return;
   }
 
   openCaptureModal(isCheckout ? 'CHECK_OUT' : 'CHECK_IN');

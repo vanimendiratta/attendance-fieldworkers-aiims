@@ -87,9 +87,12 @@
    - Enforced the 2-account/15-minute per-IP cap in `POST /api/auth/employee/signup` inside [src/routes/api.js](file:///Users/vanimendiratta/Desktop/attendance/src/routes/api.js) (returning HTTP `429` `SIGNUP_RATE_LIMIT_EXCEEDED` with `Retry-After` header, without penalizing validation or DB conflict errors).
    - Added automated verification in [test/signup_rate_limit.test.js](file:///Users/vanimendiratta/Desktop/attendance/test/signup_rate_limit.test.js).
 
-7. **Typed `"delete"` Confirmation on Employee Profile Deletion**:
+7. **Typed `"delete"` Confirmation on Employee Profile Deletion (`d90632a`)**:
    - Extended [public/confirm_modal.js](file:///Users/vanimendiratta/Desktop/attendance/public/confirm_modal.js) (`confirm_modal.js?v=2`) and [public/tokens.css](file:///Users/vanimendiratta/Desktop/attendance/public/tokens.css) with optional `requireTypedConfirmation` input verification (`Type "delete" to permanently confirm employee deletion:`), keeping Escape/Cancel dismissal functional while the confirm action button remains locked until `"delete"` is typed.
    - Enabled `requireTypedConfirmation: 'delete'` on `handleDeleteEmployee` in [public/admin.js](file:///Users/vanimendiratta/Desktop/attendance/public/admin.js) (`admin.js?v=15`), and verified in [test/confirm_modal.test.js](file:///Users/vanimendiratta/Desktop/attendance/test/confirm_modal.test.js).
+
+8. **Employee Check-Out Confirmation Dialog**:
+   - Added a `showConfirmModal` confirmation prompt (`"Are you sure you want to check out?"`) in [public/app.js](file:///Users/vanimendiratta/Desktop/attendance/public/app.js) (`app.js?v=25`) before opening the live camera capture modal for check-out, preventing accidental shift closure.
 
 ### Verification Summary (Verified on Current Code)
 - `node scripts/lint.js`
