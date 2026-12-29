@@ -1789,23 +1789,27 @@ function setupLoggedInState(sessionData) {
 
 async function loadEmployerConfig(employerId) {
   try {
-    const res = await fetch(`/api/config?employer_id=${employerId}`);
+    const res = await fetch(`/api/organization?employer_id=${encodeURIComponent(employerId || 'ORG-001')}`);
+    if (!res.ok) return;
     const data = await res.json();
-    if (data.success && data.config) {
-      state.orgConfig = data.config;
-      state.currentEmployer = data.config;
+    const config = data && (data.config || data.organization);
+    if (data.success && config) {
+      state.orgConfig = config;
+      state.currentEmployer = config;
       const saved = localStorage.getItem('apex_employee_session');
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
-          parsed.employer = data.config;
+          parsed.employer = config;
           localStorage.setItem('apex_employee_session', JSON.stringify(parsed));
         } catch (_) {}
       }
-      DOM.valRequiredShift.textContent = `${data.config.shift_hours.toFixed(0)}h 00m`;
+      if (DOM.valRequiredShift && config.shift_hours != null) {
+        DOM.valRequiredShift.textContent = `${Number(config.shift_hours).toFixed(0)}h 00m`;
+      }
       if (state.currentGps.status === 'SIMULATED_ACCURATE') {
-        state.currentGps.latitude = data.config.office_lat + 0.0002;
-        state.currentGps.longitude = data.config.office_lng + 0.0002;
+        state.currentGps.latitude = config.office_lat + 0.0002;
+        state.currentGps.longitude = config.office_lng + 0.0002;
       }
       updateDistanceDisplay();
     }
