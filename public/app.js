@@ -504,7 +504,7 @@ function handleGpsError(err) {
  * and on TIMEOUT (3) or POSITION_UNAVAILABLE (2) fall back once to standard
  * OS/Wi-Fi geolocation so desktops and indoor devices still acquire a fix.
  */
-function acquireBrowserPosition(onSuccess, onError, { initialMaximumAge = 0, fallbackMaximumAge = 30000 } = {}) {
+function acquireBrowserPosition(onSuccess, onError, { initialMaximumAge = 0, fallbackMaximumAge = 600000 } = {}) {
   navigator.geolocation.getCurrentPosition(
     onSuccess,
     (highAccErr) => {
@@ -524,7 +524,7 @@ function acquireBrowserPosition(onSuccess, onError, { initialMaximumAge = 0, fal
     },
     {
       enableHighAccuracy: true,
-      timeout: 12000,
+      timeout: 6000,
       maximumAge: initialMaximumAge
     }
   );
@@ -543,9 +543,11 @@ function startGpsWatch() {
       const prevAcc = state.currentGps.accuracy || 9999;
       const prevLat = state.currentGps.latitude;
       const prevLng = state.currentGps.longitude;
+      const prevTimeMs = state.currentGps.timestamp ? Date.parse(state.currentGps.timestamp) : 0;
+      const newTimeMs = pos.timestamp || Date.now();
       const moved = (prevLat && prevLng) ? calculateDistance(prevLat, prevLng, coords.latitude, coords.longitude) : 9999;
 
-      if (coords.accuracy < prevAcc || moved > 25 || !state.currentGps.latitude) {
+      if (coords.accuracy < prevAcc || moved > 25 || !state.currentGps.latitude || (newTimeMs - prevTimeMs) > 60000) {
         handleGpsSuccess(pos);
       }
     },
@@ -555,8 +557,8 @@ function startGpsWatch() {
       }
     },
     {
-      enableHighAccuracy: true,
-      maximumAge: 10000,
+      enableHighAccuracy: false,
+      maximumAge: 60000,
       timeout: 30000
     }
   );
@@ -584,7 +586,7 @@ function initGeolocation() {
         startGpsWatch();
       }
     },
-    { initialMaximumAge: 5000, fallbackMaximumAge: 30000 }
+    { initialMaximumAge: 15000, fallbackMaximumAge: 600000 }
   );
 
   if (DOM.btnRetryGps) {
@@ -609,7 +611,7 @@ function requestFreshGpsFix(isManualRetry = false) {
   acquireBrowserPosition(
     (pos) => handleGpsSuccess(pos),
     (err) => handleGpsError(err),
-    { initialMaximumAge: 0, fallbackMaximumAge: 10000 }
+    { initialMaximumAge: 0, fallbackMaximumAge: 300000 }
   );
 }
 window.retryGpsFix = () => requestFreshGpsFix(true);
@@ -2232,7 +2234,7 @@ function captureHotelGpsLocation() {
       }
       showAlert(msg, 'danger');
     },
-    { initialMaximumAge: 0, fallbackMaximumAge: 10000 }
+    { initialMaximumAge: 0, fallbackMaximumAge: 300000 }
   );
 }
 
