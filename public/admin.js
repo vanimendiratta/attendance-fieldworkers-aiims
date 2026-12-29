@@ -2026,6 +2026,8 @@ window.handleDeleteEmployee = async function(empId, empName) {
     cancelText: 'Keep Employee',
     loadingText: 'Deleting Employee...',
     variant: 'danger',
+    requireTypedConfirmation: 'delete',
+    typedConfirmationPrompt: 'Type "delete" to permanently confirm employee deletion:',
     onConfirm: async () => {
       const res = await adminFetch(`/api/employees/${encodeURIComponent(empId)}`, {
         method: 'DELETE'

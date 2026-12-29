@@ -444,6 +444,42 @@ body {
   white-space: pre-wrap;
 }
 
+.confirm-modal-type-check {
+  margin-top: 14px;
+}
+
+.confirm-modal-type-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary, #0f172a);
+  margin-bottom: 6px;
+}
+
+.confirm-modal-type-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  font-size: 13px;
+  font-family: var(--font-mono, monospace);
+  color: var(--color-text-primary, #0f172a);
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-default, #cbd5e1);
+  border-radius: var(--radius-md, 8px);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.confirm-modal-type-input:focus {
+  border-color: var(--color-danger, #b91c1c);
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12);
+}
+
+.confirm-btn-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .confirm-modal-error {
   margin-top: 12px;
   padding: 8px 12px;

@@ -313,6 +313,64 @@ describe('Inbuilt Confirmation Modal System', () => {
     assert.strictEqual(document.getElementById('inbuiltConfirmModal').style.display, 'none');
   });
 
+  it('9. Enforces typed confirmation phrase (e.g., "delete") before enabling confirm button', async () => {
+    let executed = false;
+    const modalPromise = window.showConfirmModal({
+      title: 'Delete Employee Profile',
+      message: 'Permanently delete employee?',
+      confirmText: 'Delete Employee',
+      variant: 'danger',
+      requireTypedConfirmation: 'delete',
+      onConfirm: async () => {
+        executed = true;
+      }
+    });
+
+    const typeCheckEl = document.getElementById('confirmModalTypeCheck');
+    const typeInputEl = document.getElementById('confirmModalTypeInput');
+    const confirmBtn = document.getElementById('confirmModalConfirmBtn');
+
+    assert.strictEqual(typeCheckEl.style.display, 'block');
+    assert.strictEqual(confirmBtn.disabled, true, 'Confirm button must start disabled');
+
+    // Attempt click before typing -> must do nothing
+    confirmBtn.click();
+    assert.strictEqual(executed, false);
+
+    // Partial or wrong word -> remains disabled
+    typeInputEl.value = 'del';
+    typeInputEl.oninput();
+    assert.strictEqual(confirmBtn.disabled, true);
+
+    // Escape still closes modal while confirm is locked
+    window.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault: () => {} });
+    const cancelledResult = await modalPromise;
+    assert.strictEqual(cancelledResult, false);
+    assert.strictEqual(executed, false);
+
+    // Re-open and type exact phrase (case-insensitive)
+    const modalPromise2 = window.showConfirmModal({
+      title: 'Delete Employee Profile',
+      message: 'Permanently delete employee?',
+      confirmText: 'Delete Employee',
+      variant: 'danger',
+      requireTypedConfirmation: 'delete',
+      onConfirm: async () => {
+        executed = true;
+      }
+    });
+    const typeInputEl2 = document.getElementById('confirmModalTypeInput');
+    const confirmBtn2 = document.getElementById('confirmModalConfirmBtn');
+    typeInputEl2.value = 'delete';
+    typeInputEl2.oninput();
+    assert.strictEqual(confirmBtn2.disabled, false, 'Confirm button unlocks once "delete" is typed');
+
+    confirmBtn2.click();
+    const confirmedResult = await modalPromise2;
+    assert.strictEqual(confirmedResult, true);
+    assert.strictEqual(executed, true);
+  });
+
   it('8. Audits entire repository to ensure ZERO native confirm() calls remain', () => {
     const filesToAudit = [
       path.join(__dirname, '../public/admin.js'),

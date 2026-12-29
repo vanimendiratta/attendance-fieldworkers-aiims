@@ -52,6 +52,10 @@
         <div class="confirm-modal-body">
           <p class="confirm-modal-message" id="confirmModalMessage"></p>
           <div class="confirm-modal-details" id="confirmModalDetails" style="display: none;"></div>
+          <div class="confirm-modal-type-check" id="confirmModalTypeCheck" style="display: none;">
+            <label class="confirm-modal-type-label" id="confirmModalTypeLabel" for="confirmModalTypeInput"></label>
+            <input type="text" class="confirm-modal-type-input" id="confirmModalTypeInput" autocomplete="off" spellcheck="false" />
+          </div>
           <div class="confirm-modal-error" id="confirmModalError" style="display: none;"></div>
         </div>
 
@@ -111,6 +115,8 @@
       cancelText = 'Cancel',
       loadingText = 'Processing...',
       variant = 'danger',
+      requireTypedConfirmation = '',
+      typedConfirmationPrompt = '',
       onConfirm = null
     } = options;
 
@@ -126,6 +132,9 @@
       const subtitleEl = document.getElementById('confirmModalSubtitle');
       const messageEl = document.getElementById('confirmModalMessage');
       const detailsEl = document.getElementById('confirmModalDetails');
+      const typeCheckEl = document.getElementById('confirmModalTypeCheck');
+      const typeLabelEl = document.getElementById('confirmModalTypeLabel');
+      const typeInputEl = document.getElementById('confirmModalTypeInput');
       const errorEl = document.getElementById('confirmModalError');
       const iconBadgeEl = document.getElementById('confirmModalIconBadge');
       const cancelBtn = document.getElementById('confirmModalCancelBtn');
@@ -135,6 +144,19 @@
       const closeBtn = document.getElementById('confirmModalCloseBtn');
 
       previousActiveElement = document.activeElement;
+
+      const requiredPhrase = typeof requireTypedConfirmation === 'string' ? requireTypedConfirmation.trim() : '';
+      let isSubmitting = false;
+
+      function isTypedConfirmationSatisfied() {
+        if (!requiredPhrase) return true;
+        return String(typeInputEl && typeInputEl.value ? typeInputEl.value : '').trim().toLowerCase() === requiredPhrase.toLowerCase();
+      }
+
+      function syncConfirmEnabledState() {
+        if (isSubmitting) return;
+        confirmBtn.disabled = !isTypedConfirmationSatisfied();
+      }
 
       // Populate text & content
       titleEl.textContent = title;
@@ -160,6 +182,21 @@
         detailsEl.textContent = '';
       }
 
+      if (typeCheckEl && typeInputEl && typeLabelEl) {
+        if (requiredPhrase) {
+          typeLabelEl.textContent = typedConfirmationPrompt || `Type "${requiredPhrase}" below to confirm:`;
+          typeInputEl.value = '';
+          typeInputEl.placeholder = requiredPhrase;
+          typeInputEl.disabled = false;
+          typeCheckEl.style.display = 'block';
+        } else {
+          typeInputEl.value = '';
+          typeInputEl.oninput = null;
+          typeInputEl.onkeydown = null;
+          typeCheckEl.style.display = 'none';
+        }
+      }
+
       errorEl.style.display = 'none';
       errorEl.textContent = '';
 
@@ -172,23 +209,31 @@
       confirmBtnText.textContent = confirmText;
       cancelBtn.textContent = cancelText;
 
-      confirmBtn.disabled = false;
       cancelBtn.disabled = false;
       closeBtn.disabled = false;
       confirmBtnSpinner.style.display = 'none';
+      syncConfirmEnabledState();
 
       // Open modal
       backdrop.style.display = 'flex';
       backdrop.classList.add('active');
 
-      // Focus management: focus cancel button by default to prevent accidental confirmations on Enter key
+      // Focus input when typed confirmation is required; otherwise focus Cancel to avoid accidental Enter confirm
       setTimeout(() => {
-        if (cancelBtn) cancelBtn.focus();
+        if (requiredPhrase && typeInputEl) {
+          typeInputEl.focus();
+        } else if (cancelBtn) {
+          cancelBtn.focus();
+        }
       }, 50);
 
       // Clean cleanup function
       function closeModal(resolvedValue) {
         window.removeEventListener('keydown', handleKeyDown);
+        if (typeInputEl) {
+          typeInputEl.oninput = null;
+          typeInputEl.onkeydown = null;
+        }
         backdrop.style.display = 'none';
         backdrop.classList.remove('active');
         activeModalPromise = null;
@@ -206,17 +251,20 @@
 
       // Handle Cancel / Dismiss
       function onCancel() {
+        if (isSubmitting) return;
         closeModal(false);
       }
 
       // Handle Confirm
       async function onAction() {
-        if (confirmBtn.disabled) return;
+        if (isSubmitting || confirmBtn.disabled || !isTypedConfirmationSatisfied()) return;
 
         if (typeof onConfirm === 'function') {
+          isSubmitting = true;
           confirmBtn.disabled = true;
           cancelBtn.disabled = true;
           closeBtn.disabled = true;
+          if (typeInputEl) typeInputEl.disabled = true;
           confirmBtnSpinner.style.display = 'inline-flex';
           confirmBtnText.textContent = loadingText || (variant === 'danger' ? 'Deleting...' : 'Processing...');
           errorEl.style.display = 'none';
@@ -225,18 +273,30 @@
             await onConfirm();
             closeModal(true);
           } catch (err) {
+            isSubmitting = false;
             console.error('[ConfirmModal] Action error:', err);
             errorEl.textContent = err.message || 'Operation failed. Please try again.';
             errorEl.style.display = 'block';
-            confirmBtn.disabled = false;
             cancelBtn.disabled = false;
             closeBtn.disabled = false;
+            if (typeInputEl) typeInputEl.disabled = false;
             confirmBtnSpinner.style.display = 'none';
             confirmBtnText.textContent = confirmText;
+            syncConfirmEnabledState();
           }
         } else {
           closeModal(true);
         }
+      }
+
+      if (requiredPhrase && typeInputEl) {
+        typeInputEl.oninput = syncConfirmEnabledState;
+        typeInputEl.onkeydown = function (e) {
+          if (e.key === 'Enter' && isTypedConfirmationSatisfied() && !isSubmitting) {
+            e.preventDefault();
+            onAction();
+          }
+        };
       }
 
       // Event handlers
@@ -245,7 +305,7 @@
       confirmBtn.onclick = onAction;
 
       backdrop.onclick = function (e) {
-        if (e.target === backdrop && !confirmBtn.disabled) {
+        if (e.target === backdrop && !isSubmitting) {
           onCancel();
         }
       };
@@ -253,7 +313,7 @@
       // Keyboard Trap & Escape handler
       function handleKeyDown(e) {
         if (e.key === 'Escape' || e.key === 'Esc') {
-          if (!confirmBtn.disabled) {
+          if (!isSubmitting) {
             e.preventDefault();
             onCancel();
           }
