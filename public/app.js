@@ -137,12 +137,26 @@ const DOM = {
   bnavHotel: document.getElementById('bnavHotel'),
   bnavToday: document.getElementById('bnavToday'),
 
-  // Dedicated Hotel Page Elements
+  // Dedicated Home / Hotel Page Elements
   cardActiveHotelDisplay: document.getElementById('cardActiveHotelDisplay'),
   badgeActiveHotelStatus: document.getElementById('badgeActiveHotelStatus'),
   contentActiveHotelStay: document.getElementById('contentActiveHotelStay'),
   formHotelStayDetails: document.getElementById('formHotelStayDetails'),
   headingHotelForm: document.getElementById('headingHotelForm'),
+  subheadingHotelForm: document.getElementById('subheadingHotelForm'),
+  inputStayType: document.getElementById('inputStayType'),
+  btnStayTypeHome: document.getElementById('btnStayTypeHome'),
+  btnStayTypeHotel: document.getElementById('btnStayTypeHotel'),
+  stayTypeGuidanceBox: document.getElementById('stayTypeGuidanceBox'),
+  lblHotelName: document.getElementById('lblHotelName'),
+  lblHotelRoom: document.getElementById('lblHotelRoom'),
+  lblHotelPhone: document.getElementById('lblHotelPhone'),
+  lblHotelAddress: document.getElementById('lblHotelAddress'),
+  lblHotelCheckinDate: document.getElementById('lblHotelCheckinDate'),
+  lblHotelCheckoutDate: document.getElementById('lblHotelCheckoutDate'),
+  colHotelCheckoutDate: document.getElementById('colHotelCheckoutDate'),
+  lblHotelGpsBox: document.getElementById('lblHotelGpsBox'),
+  lblHotelNotes: document.getElementById('lblHotelNotes'),
   inputHotelName: document.getElementById('inputHotelName'),
   inputHotelRoom: document.getElementById('inputHotelRoom'),
   inputHotelPhone: document.getElementById('inputHotelPhone'),
@@ -2023,6 +2037,86 @@ let hotelVerificationState = {
   manualReviewRequested: false
 };
 
+function getCurrentStayType() {
+  const val = DOM.inputStayType ? String(DOM.inputStayType.value || '').trim().toUpperCase() : 'HOTEL_STAY';
+  return val === 'HOME_STAY' ? 'HOME_STAY' : 'HOTEL_STAY';
+}
+
+function setStayType(stayType, options = {}) {
+  const normalized = String(stayType || '').trim().toUpperCase() === 'HOME_STAY' ? 'HOME_STAY' : 'HOTEL_STAY';
+  const prevType = getCurrentStayType();
+  const isHome = normalized === 'HOME_STAY';
+
+  if (DOM.inputStayType) DOM.inputStayType.value = normalized;
+  if (DOM.btnStayTypeHome) DOM.btnStayTypeHome.classList.toggle('active', isHome);
+  if (DOM.btnStayTypeHotel) DOM.btnStayTypeHotel.classList.toggle('active', !isHome);
+
+  if (DOM.stayTypeGuidanceBox) {
+    DOM.stayTypeGuidanceBox.textContent = isHome
+      ? 'Local team members: enter your residential address and capture your GPS pin while physically at home.'
+      : 'Outstation staff: enter your hotel or guest house details and capture your GPS pin while on-site.';
+  }
+  if (DOM.lblHotelName) {
+    DOM.lblHotelName.textContent = isHome ? 'Home / Residence Label *' : 'Hotel / Guest House Name *';
+  }
+  if (DOM.inputHotelName) {
+    DOM.inputHotelName.placeholder = isHome
+      ? 'e.g. Home Residence - Sector 12 / AIIMS Quarters'
+      : 'e.g. Hotel Grand Palace / AIIMS Guest House';
+  }
+  if (DOM.lblHotelRoom) {
+    DOM.lblHotelRoom.textContent = isHome ? 'House / Flat / Quarter No.' : 'Room Number';
+  }
+  if (DOM.inputHotelRoom) {
+    DOM.inputHotelRoom.placeholder = isHome ? 'e.g. Flat 402 / House 18' : 'e.g. 204';
+  }
+  if (DOM.lblHotelPhone) {
+    DOM.lblHotelPhone.textContent = isHome ? 'Home / Emergency Contact Phone' : 'Hotel / Reception Phone';
+  }
+  if (DOM.lblHotelAddress) {
+    DOM.lblHotelAddress.textContent = isHome ? 'Full Home Address & Landmark *' : 'Full Hotel Address & Landmark *';
+  }
+  if (DOM.inputHotelAddress) {
+    DOM.inputHotelAddress.placeholder = isHome
+      ? 'e.g. House 18, Street 4, Near Green Park Metro, New Delhi'
+      : 'e.g. Boulevard Road, Near Dal Gate, Srinagar, Jammu & Kashmir';
+  }
+  if (DOM.lblHotelCheckinDate) {
+    DOM.lblHotelCheckinDate.textContent = isHome ? 'Effective From Date *' : 'Check-In Date *';
+  }
+  if (DOM.lblHotelCheckoutDate) {
+    DOM.lblHotelCheckoutDate.textContent = isHome ? 'End Date (Optional for Local Team)' : 'Expected Check-Out Date';
+  }
+  if (DOM.lblHotelGpsBox) {
+    DOM.lblHotelGpsBox.textContent = isHome ? 'Home GPS Verification Pin & Map' : 'Hotel GPS Verification Pin & Map';
+  }
+  if (DOM.btnCaptureHotelGpsText) {
+    DOM.btnCaptureHotelGpsText.textContent = hotelGpsData.captured
+      ? 'Re-capture GPS'
+      : (isHome ? 'Capture Home GPS' : 'Capture Current GPS');
+  }
+  if (DOM.btnVerifyHotelGpsText) {
+    DOM.btnVerifyHotelGpsText.textContent = isHome ? 'Verify Home Location' : 'Verify Hotel Location';
+  }
+  if (DOM.lblHotelNotes) {
+    DOM.lblHotelNotes.textContent = isHome ? 'Locality / Commute Notes (Optional)' : 'Booking Reference / Project Notes (Optional)';
+  }
+  if (DOM.inputHotelNotes) {
+    DOM.inputHotelNotes.placeholder = isHome
+      ? 'e.g. Local team home base for NCR field visits'
+      : 'e.g. AIIMS CDER Jammu & Kashmir survey lodging';
+  }
+  if (DOM.btnSaveHotelStay) {
+    DOM.btnSaveHotelStay.textContent = hotelVerificationState.verified || hotelVerificationState.manualReviewRequested
+      ? (isHome ? 'Save Home Location' : 'Save Hotel Details')
+      : (isHome ? 'Save Home Location' : 'Save Hotel Details');
+  }
+
+  if (prevType !== normalized && !options.silent) {
+    invalidateHotelVerificationOnEdit();
+  }
+}
+
 /**
  * Initialize or update the interactive Leaflet map inside the Hotel Stay section
  */
@@ -2203,6 +2297,7 @@ function captureHotelGpsLocation() {
         DOM.btnVerifyHotelGps.style.display = 'inline-flex';
       }
 
+      const isHomeStay = getCurrentStayType() === 'HOME_STAY';
       // Reset Save button requirement
       if (DOM.btnSaveHotelStay) {
         DOM.btnSaveHotelStay.disabled = true;
@@ -2217,9 +2312,12 @@ function captureHotelGpsLocation() {
       if (btnCapture) btnCapture.disabled = false;
       if (btnText) btnText.textContent = 'Re-capture GPS';
 
-      showAlert(`High-accuracy GPS acquired (±${accM}m). Please verify hotel location.`, accM > 150 ? 'warning' : 'success');
+      showAlert(
+        `High-accuracy GPS acquired (±${accM}m). Please verify ${isHomeStay ? 'home' : 'hotel'} location.`,
+        accM > 150 ? 'warning' : 'success'
+      );
 
-      // If hotel name and address are already typed, automatically trigger verification
+      // If name and address are already typed, automatically trigger verification
       const name = DOM.inputHotelName?.value.trim();
       const address = DOM.inputHotelAddress?.value.trim();
       if (name && address) {
@@ -2257,17 +2355,29 @@ async function verifyHotelLocation() {
     return;
   }
 
+  const stayType = getCurrentStayType();
+  const isHome = stayType === 'HOME_STAY';
   const name = DOM.inputHotelName?.value.trim();
   const address = DOM.inputHotelAddress?.value.trim();
 
   if (!name) {
-    showAlert('Please enter the Hotel / Guest House Name to verify.', 'warning');
+    showAlert(
+      isHome
+        ? 'Please enter your Home / Residence Label to verify.'
+        : 'Please enter the Hotel / Guest House Name to verify.',
+      'warning'
+    );
     DOM.inputHotelName?.focus();
     return;
   }
 
   if (!address) {
-    showAlert('Please enter the Full Hotel Address & Landmark to verify.', 'warning');
+    showAlert(
+      isHome
+        ? 'Please enter your Full Home Address & Landmark to verify.'
+        : 'Please enter the Full Hotel Address & Landmark to verify.',
+      'warning'
+    );
     DOM.inputHotelAddress?.focus();
     return;
   }
@@ -2282,6 +2392,7 @@ async function verifyHotelLocation() {
       method: 'POST',
       headers: getEmployeeAuthHeaders(),
       body: JSON.stringify({
+        stay_type: stayType,
         hotel_name: name,
         hotel_address: address,
         latitude: hotelGpsData.latitude,
@@ -2291,7 +2402,8 @@ async function verifyHotelLocation() {
       })
     });
 
-    const data = await res.json();
+    const rawData = await res.json();
+    const data = (rawData && rawData.result) ? rawData.result : rawData;
     const statusBox = DOM.boxHotelVerificationStatus;
     const badge = DOM.badgeHotelVerificationStatus;
     const title = DOM.hotelVerificationTitle;
@@ -2317,15 +2429,14 @@ async function verifyHotelLocation() {
         badge.className = 'badge badge-success';
         badge.textContent = 'VERIFIED';
       }
-      if (title) title.textContent = 'Hotel Location Verified';
+      if (title) title.textContent = isHome ? 'Home Location Verified' : 'Hotel Location Verified';
       if (message) message.textContent = data.reason;
 
-      if (matchedBox) {
+      if (matchedBox && data.matched_place) {
         matchedBox.style.display = 'block';
-        matchedBox.innerHTML = `
-          <strong>Matched Place:</strong> ${escapeHtml(data.matched_place.name)} (${Math.round(data.distance_meters)}m from GPS)<br>
-          <span style="color: #64748b;">${escapeHtml(data.matched_place.address)}</span>
-        `;
+        matchedBox.innerHTML = isHome
+          ? `<strong>Verified Home Pin:</strong> ${escapeHtml(data.matched_place.name)}<br><span style="color: #64748b;">${escapeHtml(data.matched_place.address || address)}</span>`
+          : `<strong>Matched Place:</strong> ${escapeHtml(data.matched_place.name)} (${Math.round(data.distance_meters)}m from GPS)<br><span style="color: #64748b;">${escapeHtml(data.matched_place.address)}</span>`;
       }
       if (actionsBox) actionsBox.style.display = 'none';
 
@@ -2335,10 +2446,13 @@ async function verifyHotelLocation() {
       // Enable Save Button
       if (DOM.btnSaveHotelStay) {
         DOM.btnSaveHotelStay.disabled = false;
-        DOM.btnSaveHotelStay.textContent = 'Save Hotel Details';
+        DOM.btnSaveHotelStay.textContent = isHome ? 'Save Home Location' : 'Save Hotel Details';
       }
 
-      showAlert('Hotel location successfully verified with current GPS coordinates.', 'success');
+      showAlert(
+        `${isHome ? 'Home' : 'Hotel'} location successfully verified with current GPS coordinates.`,
+        'success'
+      );
 
     } else {
       // Failed or unverified status
@@ -2394,21 +2508,22 @@ async function verifyHotelLocation() {
         DOM.btnSaveHotelStay.textContent = 'Verification Required';
       }
 
-      showAlert(data.reason || 'Hotel location verification did not succeed.', 'warning');
+      showAlert(data.reason || `${isHome ? 'Home' : 'Hotel'} location verification did not succeed.`, 'warning');
     }
   } catch (err) {
-    showAlert('Network error while verifying hotel location: ' + err.message, 'danger');
+    showAlert(`Network error while verifying ${isHome ? 'home' : 'hotel'} location: ` + err.message, 'danger');
   } finally {
     if (btnVerify) btnVerify.disabled = false;
-    if (btnText) btnText.textContent = 'Verify Hotel Location';
+    if (btnText) btnText.textContent = isHome ? 'Verify Home Location' : 'Verify Hotel Location';
   }
 }
 
 /**
- * Invalidate previous verification whenever hotel name or address changes
+ * Invalidate previous verification whenever stay details change
  */
 function invalidateHotelVerificationOnEdit() {
   if (hotelVerificationState.token || hotelVerificationState.verified) {
+    const isHome = getCurrentStayType() === 'HOME_STAY';
     hotelVerificationState.token = null;
     hotelVerificationState.verified = false;
     hotelVerificationState.status = 'PENDING';
@@ -2423,7 +2538,9 @@ function invalidateHotelVerificationOnEdit() {
         DOM.badgeHotelVerificationStatus.textContent = 'RE-VERIFY REQUIRED';
       }
       if (DOM.hotelVerificationTitle) DOM.hotelVerificationTitle.textContent = 'Details Modified';
-      if (DOM.hotelVerificationMessage) DOM.hotelVerificationMessage.textContent = 'Hotel details were edited. Please click "Verify Hotel Location" to update verification.';
+      if (DOM.hotelVerificationMessage) {
+        DOM.hotelVerificationMessage.textContent = `Details were edited. Please click "${isHome ? 'Verify Home Location' : 'Verify Hotel Location'}" to update verification.`;
+      }
       if (DOM.hotelVerificationMatchedDetails) DOM.hotelVerificationMatchedDetails.style.display = 'none';
       if (DOM.hotelVerificationActions) DOM.hotelVerificationActions.style.display = 'none';
     }
@@ -2490,11 +2607,14 @@ function renderHotelStayPage() {
   const todayStr = new Date().toISOString().split('T')[0];
 
   const stay = state.activeHotelStay;
+  const activeIsHome = Boolean(
+    stay && (stay.stay_type === 'HOME_STAY' || stay.place_id === 'home-stay-gps' || String(stay.verification_notes || '').includes('[HOME_STAY]'))
+  );
 
   if (badge) {
     if (stay) {
       badge.className = 'badge badge-success';
-      badge.textContent = 'Active Lodging';
+      badge.textContent = activeIsHome ? 'Active Home Stay' : 'Active Hotel Stay';
     } else {
       badge.className = 'badge badge-neutral';
       badge.textContent = 'No Active Stay';
@@ -2502,7 +2622,9 @@ function renderHotelStayPage() {
   }
 
   if (formHeading) {
-    formHeading.textContent = stay ? 'Update Lodging Details' : 'Register Lodging Stay';
+    formHeading.textContent = stay
+      ? (activeIsHome ? 'Update Home Location' : 'Update Hotel / Lodging Details')
+      : 'Register Home / Hotel Stay';
   }
 
   if (container) {
@@ -2514,29 +2636,34 @@ function renderHotelStayPage() {
 
       let vStatusBadge = '';
       if (stay.verification_status === 'VERIFIED') {
-        const dText = stay.distance_meters != null ? ` (${Math.round(stay.distance_meters)}m)` : '';
+        const dText = (!activeIsHome && stay.distance_meters != null) ? ` (${Math.round(stay.distance_meters)}m)` : '';
         vStatusBadge = `<span class="badge badge-success" style="font-size: 11px;">GPS Verified${dText}</span>`;
       } else if (stay.is_manual_override) {
         vStatusBadge = `<span class="badge badge-warning" style="font-size: 11px;">Admin Approved</span>`;
-      } else if (stay.verification_status === 'MANUAL_REVIEW') {
+      } else if (stay.verification_status === 'MANUAL_REVIEW' || stay.verification_status === 'PENDING_REVIEW') {
         vStatusBadge = `<span class="badge badge-neutral" style="font-size: 11px;">Pending Admin Review</span>`;
       } else {
         vStatusBadge = `<span class="badge badge-neutral" style="font-size: 11px;">${escapeHtml(stay.verification_status || 'Unverified')}</span>`;
       }
 
+      const categoryBadge = activeIsHome
+        ? '<span class="badge badge-info" style="font-size: 11px; background: #e0f2fe; color: #0369a1;">Home Stay (Local Team)</span>'
+        : '<span class="badge badge-neutral" style="font-size: 11px;">Hotel Stay (Outstation)</span>';
+
       container.innerHTML = `
         <div style="background: #f8fafc; border: 1px solid var(--color-border-default); border-radius: 8px; padding: 14px 16px;">
-          <!-- Hotel Name & Room -->
+          <!-- Name, Category & Room/Unit -->
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
             <div style="font-weight: 700; font-size: 15px; color: #1e40af; display: inline-flex; align-items: center; gap: 6px;">
               <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg></span>
               <span>${escapeHtml(stay.hotel_name)}</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 6px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${categoryBadge}
               ${vStatusBadge}
               ${stay.room_number ? `
                 <span style="font-weight: 700; font-size: 12px; padding: 3px 8px; background: #dbeafe; color: #1e40af; border-radius: 4px;">
-                  Room ${escapeHtml(stay.room_number)}
+                  ${activeIsHome ? 'Unit' : 'Room'} ${escapeHtml(stay.room_number)}
                 </span>
               ` : ''}
             </div>
@@ -2550,7 +2677,7 @@ function renderHotelStayPage() {
           ${stay.verified_place_name ? `
             <div style="font-size: 11px; color: #15803d; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">
               <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg></span>
-              <span>Verified Match: <strong>${escapeHtml(stay.verified_place_name)}</strong></span>
+              <span>Verified ${activeIsHome ? 'Home' : 'Match'}: <strong>${escapeHtml(stay.verified_place_name)}</strong></span>
             </div>
           ` : ''}
 
@@ -2559,12 +2686,12 @@ function renderHotelStayPage() {
             ${stay.hotel_phone ? `
               <div style="display: inline-flex; align-items: center; gap: 4px;">
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span>
-                <span>Reception Phone: <strong>${escapeHtml(stay.hotel_phone)}</strong></span>
+                <span>${activeIsHome ? 'Contact Phone' : 'Reception Phone'}: <strong>${escapeHtml(stay.hotel_phone)}</strong></span>
               </div>
             ` : ''}
             <div style="display: inline-flex; align-items: center; gap: 4px;">
               <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
-              <span>Stay Duration: <strong>${escapeHtml(checkinStr)}</strong> &rarr; <strong>${escapeHtml(checkoutStr)}</strong></span>
+              <span>${activeIsHome ? 'Registered Period' : 'Stay Duration'}: <strong>${escapeHtml(checkinStr)}</strong> &rarr; <strong>${escapeHtml(checkoutStr)}</strong></span>
             </div>
             ${stay.notes ? `
               <div style="font-size: 11px; color: var(--color-text-muted); font-style: italic; margin-top: 2px;">
@@ -2573,17 +2700,17 @@ function renderHotelStayPage() {
             ` : ''}
           </div>
 
-          <!-- Action Row: Satellite Map Link & Check Out Button -->
+          <!-- Action Row: Satellite Map Link & Check Out / End Stay Button -->
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--color-border-default); padding-top: 10px; flex-wrap: wrap;">
             ${mapPinUrl ? `
-              <a href="${mapPinUrl}" target="_blank" rel="noopener noreferrer" class="exact-map-pin-link" style="font-size: 11px; font-weight: 600; padding: 4px 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px;" title="Open Hotel Satellite GPS Pin in Google Maps">
+              <a href="${mapPinUrl}" target="_blank" rel="noopener noreferrer" class="exact-map-pin-link" style="font-size: 11px; font-weight: 600; padding: 4px 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px;" title="Open GPS Pin in Google Maps">
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></span>
                 <span>View Coordinates on Map</span>
               </a>
             ` : '<span style="font-size: 11px; color: var(--color-text-muted);">No GPS coordinates</span>'}
 
             <button type="button" id="btnCheckoutHotelStay" class="btn btn-secondary" style="font-size: 11px; padding: 5px 12px; color: #dc2626; border-color: #fca5a5;">
-              Check Out of Hotel
+              ${activeIsHome ? 'End Home Registration' : 'Check Out of Hotel'}
             </button>
           </div>
         </div>
@@ -2596,7 +2723,7 @@ function renderHotelStayPage() {
     } else {
       container.innerHTML = `
         <div style="padding: 16px 0; text-align: center; color: var(--color-text-tertiary); font-size: 12px; line-height: 1.5;">
-          No hotel stay registered. If you are staying at a guest house or hotel for field work, enter your lodging information in the form below.
+          No home or hotel stay registered yet. Local team needs to register their home location, and outstation staff should register their hotel stay below.
         </div>
       `;
     }
@@ -2604,6 +2731,7 @@ function renderHotelStayPage() {
 
   // Pre-fill form values
   if (stay) {
+    setStayType(activeIsHome ? 'HOME_STAY' : 'HOTEL_STAY', { silent: true });
     if (DOM.inputHotelName) DOM.inputHotelName.value = stay.hotel_name || '';
     if (DOM.inputHotelRoom) DOM.inputHotelRoom.value = stay.room_number || '';
     if (DOM.inputHotelPhone) DOM.inputHotelPhone.value = stay.hotel_phone || '';
@@ -2629,6 +2757,7 @@ function renderHotelStayPage() {
       });
     }
   } else {
+    setStayType(getCurrentStayType(), { silent: true });
     if (DOM.inputHotelCheckinDate && !DOM.inputHotelCheckinDate.value) {
       DOM.inputHotelCheckinDate.value = todayStr;
     }
@@ -2636,6 +2765,8 @@ function renderHotelStayPage() {
 }
 
 async function handleSaveHotelStay() {
+  const stayType = getCurrentStayType();
+  const isHome = stayType === 'HOME_STAY';
   const name = DOM.inputHotelName?.value.trim();
   const room = DOM.inputHotelRoom?.value.trim();
   const phone = DOM.inputHotelPhone?.value.trim();
@@ -2645,7 +2776,12 @@ async function handleSaveHotelStay() {
   const notes = DOM.inputHotelNotes?.value.trim();
 
   if (!name || !address) {
-    showAlert('Hotel name and full address are required.', 'danger');
+    showAlert(
+      isHome
+        ? 'Home residence label and full home address are required.'
+        : 'Hotel name and full address are required.',
+      'danger'
+    );
     return;
   }
 
@@ -2655,13 +2791,16 @@ async function handleSaveHotelStay() {
   }
 
   if (!hotelVerificationState.token && !hotelVerificationState.manualReviewRequested) {
-    showAlert('Please verify hotel location using the GPS map verification before saving.', 'warning');
+    showAlert(
+      `Please verify ${isHome ? 'home' : 'hotel'} location using the GPS verification before saving.`,
+      'warning'
+    );
     return;
   }
 
   if (DOM.btnSaveHotelStay) {
     DOM.btnSaveHotelStay.disabled = true;
-    DOM.btnSaveHotelStay.textContent = 'Saving Hotel Details...';
+    DOM.btnSaveHotelStay.textContent = isHome ? 'Saving Home Location...' : 'Saving Hotel Details...';
   }
 
   try {
@@ -2669,6 +2808,7 @@ async function handleSaveHotelStay() {
       method: 'POST',
       headers: getEmployeeAuthHeaders(),
       body: JSON.stringify({
+        stay_type: stayType,
         hotel_name: name,
         room_number: room,
         hotel_phone: phone,
@@ -2691,30 +2831,40 @@ async function handleSaveHotelStay() {
       state.punchLocationType = 'HOTEL_STAY';
       if (DOM.tabHotelStayIndicator) DOM.tabHotelStayIndicator.style.display = 'inline-block';
       renderHotelStayPage();
-      showAlert(data.message || 'Hotel accommodation details recorded successfully.', 'success');
+      showAlert(
+        data.message || `${isHome ? 'Home location' : 'Hotel accommodation details'} recorded successfully.`,
+        'success'
+      );
     } else {
-      showAlert(`Error saving hotel details: ${data.error || 'Server error'}`, 'danger');
+      showAlert(`Error saving ${isHome ? 'home location' : 'hotel details'}: ${data.error || 'Server error'}`, 'danger');
     }
   } catch (err) {
-    showAlert(`Failed to save hotel details: ${err.message}`, 'danger');
+    showAlert(`Failed to save ${isHome ? 'home location' : 'hotel details'}: ${err.message}`, 'danger');
   } finally {
     if (DOM.btnSaveHotelStay) {
       DOM.btnSaveHotelStay.disabled = false;
-      DOM.btnSaveHotelStay.textContent = 'Save Hotel Details';
+      DOM.btnSaveHotelStay.textContent = isHome ? 'Save Home Location' : 'Save Hotel Details';
     }
   }
 }
 
 async function handleCheckoutHotelStay() {
-  const stayInfo = state.activeHotelStay ? `${state.activeHotelStay.hotel_name || 'Hotel'} · Room ${state.activeHotelStay.room_number || 'N/A'}` : 'Current Outstation Stay';
+  const stay = state.activeHotelStay;
+  const isHome = Boolean(
+    stay && (stay.stay_type === 'HOME_STAY' || stay.place_id === 'home-stay-gps' || String(stay.verification_notes || '').includes('[HOME_STAY]'))
+  );
+  const unitLabel = isHome ? 'Unit' : 'Room';
+  const stayInfo = stay ? `${stay.hotel_name || (isHome ? 'Home' : 'Hotel')}${stay.room_number ? ` · ${unitLabel} ${stay.room_number}` : ''}` : 'Current Stay';
 
   await showConfirmModal({
-    title: 'Complete Hotel Stay',
-    message: 'Are you sure you want to mark this hotel stay as completed? Your check-in location mode will return to standard Field Site.',
+    title: isHome ? 'End Home Stay Registration' : 'Complete Hotel Stay',
+    message: isHome
+      ? 'Are you sure you want to end your current registered home location? You can re-register anytime if your address changes.'
+      : 'Are you sure you want to mark this hotel stay as completed? Your check-in location mode will return to standard Field Site.',
     itemDetails: stayInfo,
-    confirmText: 'Complete Stay',
+    confirmText: isHome ? 'End Registration' : 'Complete Stay',
     cancelText: 'Keep Active',
-    loadingText: 'Checking out...',
+    loadingText: 'Updating...',
     variant: 'warning',
     onConfirm: async () => {
       const res = await fetch('/api/employee/hotel-stay/checkout', {
@@ -2723,7 +2873,7 @@ async function handleCheckoutHotelStay() {
       });
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.error || 'Server error checking out');
+        throw new Error(data.error || 'Server error updating stay status');
       }
 
       state.activeHotelStay = null;
@@ -2747,9 +2897,18 @@ async function handleCheckoutHotelStay() {
       if (DOM.hotelStayMapContainer) DOM.hotelStayMapContainer.style.display = 'none';
 
       renderHotelStayPage();
-      showAlert('Hotel stay checked out successfully.', 'success');
+      showAlert(isHome ? 'Home stay registration ended.' : 'Hotel stay checked out successfully.', 'success');
     }
   });
+}
+
+// Attach event listeners for Home / Hotel Stay section
+if (DOM.btnStayTypeHome) {
+  DOM.btnStayTypeHome.addEventListener('click', () => setStayType('HOME_STAY'));
+}
+
+if (DOM.btnStayTypeHotel) {
+  DOM.btnStayTypeHotel.addEventListener('click', () => setStayType('HOTEL_STAY'));
 }
 
 // Attach event listeners for Hotel Stay section

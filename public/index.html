@@ -36,9 +36,6 @@
       </div>
 
       <div style="display: flex; align-items: center; gap: 8px;">
-        <a href="admin.html" class="btn btn-secondary" style="font-size: 11px; padding: 5px 10px;">
-          <span>Admin</span>
-        </a>
         <button id="btnLogoutEmployee" class="btn btn-tertiary" style="font-size: 11px; padding: 5px 8px; display: inline-flex; align-items: center; gap: 5px;" title="Sign Out">
           <span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></span>
           <span>Logout</span>
@@ -64,7 +61,7 @@
         </button>
         <button type="button" id="tabNavHotel" class="employee-tab-btn" role="tab" aria-selected="false" onclick="if(window.switchEmployeeView)window.switchEmployeeView('hotel')">
           <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg></span>
-          <span>Hotel Stay</span>
+          <span>Home / Hotel Stay</span>
           <span id="tabHotelStayIndicator" class="tab-pill-dot" style="display: none;"></span>
         </button>
         <!-- Temporarily disabled: Employee Management tab
@@ -297,70 +294,92 @@
       </section>
       </div> <!-- /panelAttendancePunch -->
 
-      <!-- PANEL 2: INDIVIDUAL HOTEL STAY PAGE -->
+      <!-- PANEL 2: INDIVIDUAL HOME / HOTEL STAY PAGE -->
       <div id="panelHotelStay" class="employee-page-panel" style="display: none;">
-        <!-- Hotel Page Greeting Header -->
+        <!-- Home / Hotel Page Greeting Header -->
         <section class="employee-greeting" style="margin-bottom: 16px;">
-          <div class="greeting-sup">OUTSTATION ACCOMMODATION</div>
-          <h1 class="greeting-name" style="font-size: 20px;">Hotel & Lodging Stay</h1>
-          <div style="font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; line-height: 1.4;">
-            Register and update your hotel details, room number, and GPS verification pin during outstation field visits.
+          <div class="greeting-sup">LOCAL HOME &amp; OUTSTATION ACCOMMODATION</div>
+          <h1 class="greeting-name" style="font-size: 20px;">Home / Hotel Stay</h1>
+          <div style="font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; line-height: 1.45;">
+            Register and update your home or hotel stay details with GPS verification.
+          </div>
+          <div style="margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 12px; color: #1e3a8a; line-height: 1.45;">
+            <strong>Local Team Note:</strong> Local team needs to register their home location here. Outstation field staff should register their hotel or guest house stay details and GPS pin.
           </div>
         </section>
 
-        <!-- Active Lodging Status Card -->
+        <!-- Active Stay Status Card -->
         <section class="surface-card" id="cardActiveHotelDisplay" style="padding: 18px; margin-bottom: 16px; border-radius: 12px; border: 1px solid var(--color-border-default);">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-            <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-text-secondary);">Current Lodging Status</span>
+            <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-text-secondary);">Current Stay Status</span>
             <span id="badgeActiveHotelStatus" class="badge badge-neutral" style="font-size: 11px;">No Active Stay</span>
           </div>
 
           <div id="contentActiveHotelStay">
             <div style="padding: 16px 0; text-align: center; color: var(--color-text-tertiary); font-size: 12px;">
-              No hotel stay registered. If you are staying at a guest house or hotel for field work, register your stay using the form below.
+              No home or hotel stay registered yet. Local team needs to register their home location, and outstation staff should register their hotel stay using the form below.
             </div>
           </div>
         </section>
 
-        <!-- Register / Update Hotel Stay Details Card -->
+        <!-- Register / Update Home or Hotel Stay Details Card -->
         <section class="surface-card" style="padding: 18px; border-radius: 12px; border: 1px solid var(--color-border-default); margin-bottom: 24px;">
           <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px;">
             <span class="ui-icon ui-icon-sm" style="color: #1e40af;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span>
             <div>
-              <h2 style="font-size: 15px; font-weight: 700; margin: 0; color: var(--color-text-primary);" id="headingHotelForm">Register / Update Lodging</h2>
-              <div style="font-size: 11px; color: var(--color-text-tertiary);">Official field survey accommodation record</div>
+              <h2 style="font-size: 15px; font-weight: 700; margin: 0; color: var(--color-text-primary);" id="headingHotelForm">Register Home / Hotel Stay</h2>
+              <div style="font-size: 11px; color: var(--color-text-tertiary);" id="subheadingHotelForm">Local home location &amp; official field survey accommodation record</div>
             </div>
           </div>
 
           <form id="formHotelStayDetails">
+            <!-- Stay Type Selector (Home Stay for Local Team vs Hotel Stay for Outstation) -->
+            <div style="margin-bottom: 14px;">
+              <label style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 6px;">Stay Category *</label>
+              <input type="hidden" id="inputStayType" value="HOTEL_STAY">
+              <div class="duty-mode-selector" style="margin-bottom: 6px;">
+                <button type="button" id="btnStayTypeHome" class="duty-mode-btn" data-stay-type="HOME_STAY">
+                  <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
+                  <span>Home Stay (Local Team)</span>
+                </button>
+                <button type="button" id="btnStayTypeHotel" class="duty-mode-btn active" data-stay-type="HOTEL_STAY">
+                  <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg></span>
+                  <span>Hotel Stay (Outstation)</span>
+                </button>
+              </div>
+              <div id="stayTypeGuidanceBox" style="font-size: 11px; color: var(--color-text-secondary); line-height: 1.4;">
+                Outstation staff: enter your hotel or guest house details and capture your GPS pin while on-site.
+              </div>
+            </div>
+
             <div style="margin-bottom: 12px;">
-              <label for="inputHotelName" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Hotel / Guest House Name *</label>
+              <label for="inputHotelName" id="lblHotelName" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Hotel / Guest House Name *</label>
               <input type="text" id="inputHotelName" class="form-input" placeholder="e.g. Hotel Grand Palace / AIIMS Guest House" required style="width: 100%; font-size: 13px; padding: 9px 12px;">
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+            <div id="rowStayRoomPhone" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
               <div>
-                <label for="inputHotelRoom" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Room Number</label>
+                <label for="inputHotelRoom" id="lblHotelRoom" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Room Number</label>
                 <input type="text" id="inputHotelRoom" class="form-input" placeholder="e.g. 204" style="width: 100%; font-size: 13px; padding: 9px 12px;">
               </div>
               <div>
-                <label for="inputHotelPhone" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Hotel / Reception Phone</label>
+                <label for="inputHotelPhone" id="lblHotelPhone" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Hotel / Reception Phone</label>
                 <input type="tel" id="inputHotelPhone" class="form-input" placeholder="e.g. +91 9876543210" style="width: 100%; font-size: 13px; padding: 9px 12px;">
               </div>
             </div>
 
             <div style="margin-bottom: 12px;">
-              <label for="inputHotelAddress" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Full Hotel Address & Landmark *</label>
+              <label for="inputHotelAddress" id="lblHotelAddress" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Full Hotel Address & Landmark *</label>
               <textarea id="inputHotelAddress" class="form-input" rows="2" placeholder="e.g. Boulevard Road, Near Dal Gate, Srinagar, Jammu & Kashmir" required style="width: 100%; font-size: 13px; padding: 9px 12px; resize: vertical;"></textarea>
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;">
+            <div id="rowStayDates" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;">
               <div>
-                <label for="inputHotelCheckinDate" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Check-In Date *</label>
+                <label for="inputHotelCheckinDate" id="lblHotelCheckinDate" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Check-In Date *</label>
                 <input type="date" id="inputHotelCheckinDate" class="form-input" required style="width: 100%; font-size: 13px; padding: 8px 12px;">
               </div>
-              <div>
-                <label for="inputHotelCheckoutDate" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Expected Check-Out Date</label>
+              <div id="colHotelCheckoutDate">
+                <label for="inputHotelCheckoutDate" id="lblHotelCheckoutDate" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Expected Check-Out Date</label>
                 <input type="date" id="inputHotelCheckoutDate" class="form-input" style="width: 100%; font-size: 13px; padding: 8px 12px;">
               </div>
             </div>
@@ -371,7 +390,7 @@
                 <div>
                   <div style="font-size: 11px; font-weight: 700; color: var(--color-text-primary); display: flex; align-items: center; gap: 5px;">
                     <span class="ui-icon ui-icon-xs" style="color: #0284c7;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></span>
-                    <span>Hotel GPS Verification Pin & Map</span>
+                    <span id="lblHotelGpsBox">Hotel GPS Verification Pin &amp; Map</span>
                   </div>
                   <div id="textHotelGpsDisplay" style="font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono); margin-top: 3px;">Not captured yet</div>
                   <div id="textHotelGpsAccuracy" style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px; display: none;"></div>
@@ -414,7 +433,7 @@
             </div>
 
             <div style="margin-bottom: 16px;">
-              <label for="inputHotelNotes" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Booking Reference / Project Notes (Optional)</label>
+              <label for="inputHotelNotes" id="lblHotelNotes" style="display: block; font-size: 11px; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 4px;">Booking Reference / Project Notes (Optional)</label>
               <input type="text" id="inputHotelNotes" class="form-input" placeholder="e.g. AIIMS CDER Jammu & Kashmir survey lodging" style="width: 100%; font-size: 13px; padding: 9px 12px;">
             </div>
 
@@ -441,7 +460,7 @@
       </button>
       <button class="bottom-nav-item" id="bnavHotel" onclick="if(window.switchEmployeeView)window.switchEmployeeView('hotel')">
         <span class="ui-icon ui-icon-md"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg></span>
-        <span>Hotel Stay</span>
+        <span>Home / Hotel</span>
       </button>
       <!-- Temporarily disabled: Leave & EMS bottom nav tab
       <button class="bottom-nav-item" id="bnavEms" onclick="if(window.switchEmployeeView)window.switchEmployeeView('ems')">
@@ -766,6 +785,6 @@
   <script src="./face_biometric_client.js?v=3"></script>
   <script src="./confirm_modal.js?v=2"></script>
   <script src="./session_timeout.js?v=3"></script>
-  <script src="./app.js?v=26"></script>
+  <script src="./app.js?v=27"></script>
 </body>
 </html>

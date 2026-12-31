@@ -1806,8 +1806,18 @@ router.post('/location/detect-site', requireAuthenticatedEmployee, async (req, r
   }
 });
 
+function attachStayType(row) {
+  if (!row || typeof row !== 'object') return row;
+  const isHome = row.place_id === 'home-stay-gps' ||
+    String(row.verification_notes || '').toUpperCase().includes('[HOME_STAY]');
+  return {
+    ...row,
+    stay_type: isHome ? 'HOME_STAY' : 'HOTEL_STAY'
+  };
+}
+
 // ---------------------------------------------------------------------------
-// 8c. Employee: Get Current Active Hotel Stay
+// 8c. Employee: Get Current Active Hotel / Home Stay
 // ---------------------------------------------------------------------------
 router.get('/employee/hotel-stay/active', requireAuthenticatedEmployee, async (req, res) => {
   try {
@@ -1818,19 +1828,22 @@ router.get('/employee/hotel-stay/active', requireAuthenticatedEmployee, async (r
        ORDER BY created_at DESC LIMIT 1`,
       [employeeId]
     );
-    res.json({ success: true, stay: result.rows[0] || null });
+    res.json({ success: true, stay: attachStayType(result.rows[0] || null) });
   } catch (err) {
     return handleApiError(res, req, err);
   }
 });
 
 // ---------------------------------------------------------------------------
-// 8c-2. Employee: Verify Hotel Stay GPS & Place Location
+// 8c-2. Employee: Verify Home / Hotel Stay GPS & Place Location
 // ---------------------------------------------------------------------------
 router.post('/employee/hotel-stay/verify-location', requireAuthenticatedEmployee, authService.rateLimitMiddleware(authService.loginRateLimiter, 'HotelVerify'), async (req, res) => {
   try {
     const employeeId = req.employee.id;
     const body = req.body || {};
+    const stay_type     = String(body.stay_type || body.stayType || 'HOTEL_STAY').trim().toUpperCase() === 'HOME_STAY'
+      ? 'HOME_STAY'
+      : 'HOTEL_STAY';
     const hotel_name    = body.hotel_name    || body.hotelName;
     const hotel_address = body.hotel_address || body.hotelAddress;
     const latitude      = body.latitude      !== undefined ? body.latitude      : body.hotelLatitude;
@@ -1840,6 +1853,7 @@ router.post('/employee/hotel-stay/verify-location', requireAuthenticatedEmployee
 
     const verification = await hotelVerificationService.verifyHotelLocation({
       employee_id: employeeId,
+      stay_type,
       hotel_name,
       hotel_address,
       latitude,
@@ -1867,6 +1881,8 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
     const body = req.body || {};
 
     // Support both snake_case and camelCase field names
+    const requestedStayType      = String(body.stay_type || body.stayType || 'HOTEL_STAY').trim().toUpperCase();
+    const stay_type              = requestedStayType === 'HOME_STAY' ? 'HOME_STAY' : 'HOTEL_STAY';
     const hotel_name             = body.hotel_name             || body.hotelName;
     const room_number            = body.room_number            || body.roomNumber;
     const hotel_address          = body.hotel_address          || body.hotelAddress;
@@ -1883,13 +1899,19 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
     const manual_review_requested = body.manual_review_requested || body.requestManualReview;
 
     if (!hotel_name || !hotel_address) {
-      return res.status(400).json({ success: false, error: 'Hotel name and hotel address are required.' });
+      return res.status(400).json({
+        success: false,
+        error: stay_type === 'HOME_STAY'
+          ? 'Home residence label and full home address are required.'
+          : 'Hotel name and hotel address are required.'
+      });
     }
 
     if (hotel_lat == null || hotel_lng == null || isNaN(hotel_lat) || isNaN(hotel_lng)) {
-      return res.status(400).json({ success: false, error: 'Captured GPS coordinates are required for hotel stay registration.' });
+      return res.status(400).json({ success: false, error: 'Captured GPS coordinates are required for location registration.' });
     }
 
+    let effectiveStayType = stay_type;
     let verificationStatus = 'PENDING';
     let verifiedPlaceName = null;
     let verifiedAddress = null;
@@ -1908,7 +1930,7 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
       if (!tokenVerification.valid) {
         return res.status(400).json({
           success: false,
-          error: `Invalid or expired hotel verification token: ${tokenVerification.error}. Please re-verify your hotel location.`
+          error: `Invalid or expired location verification token: ${tokenVerification.error}. Please re-verify your location.`
         });
       }
 
@@ -1916,26 +1938,37 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
       if (tData.status !== 'VERIFIED') {
         return res.status(400).json({
           success: false,
-          error: `Cannot register hotel stay with status '${tData.status}'. Physical location must be VERIFIED or submitted for manual review.`
+          error: `Cannot register location with status '${tData.status}'. Physical location must be VERIFIED or submitted for manual review.`
         });
+      }
+
+      if (tData.stay_type === 'HOME_STAY') {
+        effectiveStayType = 'HOME_STAY';
       }
 
       verificationStatus = 'VERIFIED';
       verifiedPlaceName = tData.verified_place_name || null;
       verifiedAddress = tData.verified_address || null;
       distanceMeters = tData.distance_meters != null ? parseFloat(tData.distance_meters) : null;
-      placeId = tData.place_id || null;
+      placeId = tData.place_id || (effectiveStayType === 'HOME_STAY' ? 'home-stay-gps' : null);
       verificationTimestamp = new Date(tData.timestamp || Date.now()).toISOString();
-      verificationNotes = `Auto-verified via GPS and place registry (${Math.round(distanceMeters || 0)}m distance).`;
+      verificationNotes = effectiveStayType === 'HOME_STAY'
+        ? '[HOME_STAY] Local team home location verified via GPS.'
+        : `Auto-verified via GPS and place registry (${Math.round(distanceMeters || 0)}m distance).`;
     } else if (manual_review_requested === true || manual_review_requested === 'true') {
       verificationStatus = 'PENDING_REVIEW';
       isManualOverride = false;
-      verificationNotes = 'Location could not be matched in public map registry; manual review requested by fieldworker.';
+      if (effectiveStayType === 'HOME_STAY') {
+        placeId = 'home-stay-gps';
+        verificationNotes = '[HOME_STAY] Local team home location submitted for administrative review.';
+      } else {
+        verificationNotes = 'Location could not be matched in public map registry; manual review requested by fieldworker.';
+      }
       verificationTimestamp = new Date().toISOString();
     } else {
       return res.status(400).json({
         success: false,
-        error: 'Verification required: Hotel location GPS verification is required before saving hotel stay details.'
+        error: 'Verification required: GPS location verification is required before saving details.'
       });
     }
 
@@ -1982,10 +2015,14 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
     res.json({
       success: true,
       stayId,
-      stay: result.rows[0],
+      stay: attachStayType(result.rows[0]),
       message: verificationStatus === 'VERIFIED'
-        ? 'Hotel stay verified and registered successfully.'
-        : 'Hotel stay submitted for administrative manual review.'
+        ? (effectiveStayType === 'HOME_STAY'
+            ? 'Home location verified and registered successfully.'
+            : 'Hotel stay verified and registered successfully.')
+        : (effectiveStayType === 'HOME_STAY'
+            ? 'Home location submitted for administrative manual review.'
+            : 'Hotel stay submitted for administrative manual review.')
     });
   } catch (err) {
     return handleApiError(res, req, err);
@@ -1993,7 +2030,7 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
 });
 
 // ---------------------------------------------------------------------------
-// 8d-2. Employee: End / Check-out Current Hotel Stay
+// 8d-2. Employee: End / Check-out Current Hotel / Home Stay
 // ---------------------------------------------------------------------------
 router.post('/employee/hotel-stay/checkout', requireAuthenticatedEmployee, async (req, res) => {
   try {
@@ -2006,14 +2043,21 @@ router.post('/employee/hotel-stay/checkout', requireAuthenticatedEmployee, async
        RETURNING *`,
       [today, employeeId]
     );
-    res.json({ success: true, message: 'Hotel stay checked out successfully.', stay: result.rows[0] || null });
+    const updatedStay = attachStayType(result.rows[0] || null);
+    res.json({
+      success: true,
+      message: updatedStay && updatedStay.stay_type === 'HOME_STAY'
+        ? 'Home stay registration ended successfully.'
+        : 'Hotel stay checked out successfully.',
+      stay: updatedStay
+    });
   } catch (err) {
     return handleApiError(res, req, err);
   }
 });
 
 // ---------------------------------------------------------------------------
-// 8e. Admin: List All Employee Hotel Stays
+// 8e. Admin: List All Employee Hotel & Home Stays
 // ---------------------------------------------------------------------------
 router.get('/admin/hotel-stays', requireAuthenticatedAdmin, async (req, res) => {
   try {
@@ -2050,7 +2094,7 @@ router.get('/admin/hotel-stays', requireAuthenticatedAdmin, async (req, res) => 
 
     sql += ' ORDER BY s.created_at DESC';
     const result = await query(sql, params);
-    res.json({ success: true, stays: result.rows });
+    res.json({ success: true, stays: result.rows.map(attachStayType) });
   } catch (err) {
     return handleApiError(res, req, err);
   }
@@ -2069,7 +2113,7 @@ router.get('/admin/employees/:id/hotel-stays', requireAuthenticatedAdmin, async 
        ORDER BY created_at DESC`,
       [employerId, employeeId]
     );
-    res.json({ success: true, stays: result.rows });
+    res.json({ success: true, stays: result.rows.map(attachStayType) });
   } catch (err) {
     return handleApiError(res, req, err);
   }

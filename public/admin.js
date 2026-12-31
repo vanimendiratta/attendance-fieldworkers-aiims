@@ -3519,6 +3519,7 @@ function renderHotelStaysList(stays) {
     const checkoutDate = s.checkout_date || '--';
     const hasGps = s.hotel_lat != null && s.hotel_lng != null;
     const mapPinUrl = hasGps ? `https://www.google.com/maps?q=${Number(s.hotel_lat).toFixed(6)},${Number(s.hotel_lng).toFixed(6)}&t=k` : null;
+    const isHomeStay = s.stay_type === 'HOME_STAY' || s.place_id === 'home-stay-gps';
 
     return `
       <div class="hotel-stay-card" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 12px 16px; border: 1px solid var(--color-border-default); border-radius: 8px; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
@@ -3529,6 +3530,7 @@ function renderHotelStaysList(stays) {
               <span style="font-weight: 700; font-size: 13px; color: var(--color-text-primary);">${escapeHtml(s.employee_name || 'Staff Member')}</span>
               <span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${escapeHtml(s.employee_id || '')}</span>
               <span style="font-size: 11px; color: var(--color-text-tertiary);">${escapeHtml(s.department || 'CDER')}</span>
+              <span class="badge ${isHomeStay ? 'badge-info' : 'badge-neutral'}" style="font-size: 10px; ${isHomeStay ? 'background: #e0f2fe; color: #0369a1;' : ''}">${isHomeStay ? 'Home Stay' : 'Hotel Stay'}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 6px;">
               ${s.verification_status === 'VERIFIED'
@@ -3719,18 +3721,20 @@ function renderHotelStaysPageView() {
         const hasGps = s.hotel_lat != null && s.hotel_lng != null;
         const mapPinUrl = hasGps ? `https://www.google.com/maps?q=${Number(s.hotel_lat).toFixed(6)},${Number(s.hotel_lng).toFixed(6)}&t=k` : null;
         const isActive = s.stay_status === 'ACTIVE';
+        const isHomeStay = s.stay_type === 'HOME_STAY' || s.place_id === 'home-stay-gps';
 
         return `
           <div class="hotel-stay-row-card" style="border: 1px solid var(--color-border-default); border-radius: 8px; padding: 14px 18px; background: #ffffff; transition: box-shadow 0.15s ease;">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap;">
               
-              <!-- Left: Worker Info & Hotel Identity -->
+              <!-- Left: Worker Info & Stay Identity -->
               <div style="flex: 1; min-width: 260px;">
                 <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
                   <span style="font-weight: 700; font-size: 14px; color: var(--color-text-primary);">${escapeHtml(s.employee_name || 'Staff Member')}</span>
                   <span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${escapeHtml(s.employee_id || '')}</span>
                   <span style="font-size: 11px; color: var(--color-text-tertiary);">${escapeHtml(s.department || 'Field Ops')}</span>
                   ${s.team_name ? `<span class="badge badge-neutral" style="font-size: 10px;">${escapeHtml(s.team_name)}</span>` : ''}
+                  <span class="badge ${isHomeStay ? 'badge-info' : 'badge-neutral'}" style="font-size: 10px; ${isHomeStay ? 'background: #e0f2fe; color: #0369a1;' : ''}">${isHomeStay ? 'Home Stay (Local)' : 'Hotel Stay'}</span>
                   <span class="${isActive ? 'badge badge-success' : 'badge badge-neutral'}" style="font-size: 10px; margin-left: auto;">
                     ${isActive ? 'Active Stay' : 'Completed Stay'}
                   </span>
@@ -3761,7 +3765,7 @@ function renderHotelStaysPageView() {
                   ${s.hotel_phone ? `
                     <div style="display: inline-flex; align-items: center; gap: 4px; color: #1e3a8a; font-weight: 600;">
                       <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span>
-                      <span>Hotel Reception: ${escapeHtml(s.hotel_phone)}</span>
+                      <span>${isHomeStay ? 'Contact' : 'Hotel Reception'}: ${escapeHtml(s.hotel_phone)}</span>
                     </div>
                   ` : ''}
                   <div style="display: inline-flex; align-items: center; gap: 4px;">

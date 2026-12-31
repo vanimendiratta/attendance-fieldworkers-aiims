@@ -305,19 +305,23 @@ async function verifyHotelLocation(params = {}) {
   const employee_id   = params.employee_id || params.employeeId;
   const hotel_name    = params.hotel_name || params.hotelName;
   const hotel_address = params.hotel_address || params.hotelAddress;
+  const rawStayType   = String(params.stay_type || params.stayType || 'HOTEL_STAY').trim().toUpperCase();
+  const stay_type     = rawStayType === 'HOME_STAY' ? 'HOME_STAY' : 'HOTEL_STAY';
   const latitude      = params.latitude !== undefined ? params.latitude : params.hotelLatitude;
   const longitude     = params.longitude !== undefined ? params.longitude : params.hotelLongitude;
   const accuracy      = params.accuracy !== undefined ? params.accuracy : params.hotelAccuracy;
   const timestamp     = params.timestamp !== undefined ? params.timestamp : params.captureTimestamp;
 
   const now = Date.now();
+  const placeLabel = stay_type === 'HOME_STAY' ? 'Home / residence label' : 'Hotel or guest house name';
+  const addressLabel = stay_type === 'HOME_STAY' ? 'Full home address and landmark' : 'Full hotel address and landmark';
 
   // 1. Basic field checks
   if (!employee_id) {
     return {
       status: 'UNVERIFIABLE',
       verified: false,
-      reason: 'Employee session is required for hotel location verification.'
+      reason: 'Employee session is required for location verification.'
     };
   }
 
@@ -325,7 +329,7 @@ async function verifyHotelLocation(params = {}) {
     return {
       status: 'NAME_MISMATCH',
       verified: false,
-      reason: 'Hotel or guest house name is required.'
+      reason: `${placeLabel} is required.`
     };
   }
 
@@ -333,7 +337,7 @@ async function verifyHotelLocation(params = {}) {
     return {
       status: 'UNVERIFIABLE',
       verified: false,
-      reason: 'Full hotel address and landmark are required.'
+      reason: `${addressLabel} is required.`
     };
   }
 
@@ -390,6 +394,66 @@ async function verifyHotelLocation(params = {}) {
       accuracy: acc,
       max_allowed_accuracy: CONFIG.MAX_GPS_ACCURACY_METERS,
       reason: `GPS accuracy is too low (±${Math.round(acc)}m). Maximum allowed is ${CONFIG.MAX_GPS_ACCURACY_METERS}m. Please step near a window or outdoors and retry.`
+    };
+  }
+
+  // 4b. Home Stay (Local Team): private residences are not listed as public hotels;
+  // verify fresh, accurate GPS and optionally attach reverse-geocoded locality.
+  if (stay_type === 'HOME_STAY') {
+    let resolvedHomeAddress = hotel_address.trim();
+    try {
+      if (typeof geoService.reverseGeocode === 'function') {
+        const rev = await geoService.reverseGeocode(lat, lng);
+        if (rev && rev.formattedAddress) {
+          resolvedHomeAddress = rev.formattedAddress;
+        }
+      }
+    } catch (_) {}
+
+    const homePayload = {
+      employee_id,
+      stay_type: 'HOME_STAY',
+      hotel_name: hotel_name.trim(),
+      hotel_address: hotel_address.trim(),
+      lat,
+      lng,
+      accuracy: acc,
+      status: 'VERIFIED',
+      distance_meters: 0,
+      verified_place_name: hotel_name.trim(),
+      verified_address: resolvedHomeAddress,
+      place_id: 'home-stay-gps',
+      timestamp: captureTime,
+      exp: now + CONFIG.TOKEN_TTL_MS
+    };
+
+    const homeToken = signVerificationToken(homePayload);
+
+    return {
+      status: 'VERIFIED',
+      verified: true,
+      stay_type: 'HOME_STAY',
+      reason: `Home location GPS verified successfully (±${Math.round(acc)}m accuracy).`,
+      distance_meters: 0,
+      distanceMeters: 0,
+      max_allowed_distance: CONFIG.MAX_DISTANCE_METERS,
+      matched_place: {
+        name: hotel_name.trim(),
+        address: resolvedHomeAddress,
+        lat,
+        lng,
+        distance_meters: 0,
+        place_id: 'home-stay-gps'
+      },
+      gps: {
+        latitude: lat,
+        longitude: lng,
+        accuracy: acc,
+        timestamp: captureTime
+      },
+      verification_token: homeToken,
+      verificationToken: homeToken,
+      verification_timestamp: new Date(now).toISOString()
     };
   }
 
