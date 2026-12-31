@@ -3,6 +3,9 @@
  * Enterprise UI/UX, Camera + GPS Verification, and Live State Machine
  */
 
+const fmtPersonName = (n) => (window.formatPersonName ? window.formatPersonName(n) : String(n || '').trim());
+const fmtGreetingName = (n) => (window.formatGreetingName ? window.formatGreetingName(n) : (fmtPersonName(n).split(' ')[0] || ''));
+
 // Application State
 const state = {
   currentEmployee: null,
@@ -1770,14 +1773,15 @@ function setupLoggedInState(sessionData) {
     window.SessionTimeoutManager.resetTimer();
   }
 
-  DOM.headerAvatar.textContent = sessionData.employee.name.charAt(0);
-  DOM.headerEmpName.textContent = sessionData.employee.name;
+  const formattedName = fmtPersonName(sessionData.employee.name);
+  DOM.headerAvatar.textContent = formattedName ? formattedName.charAt(0).toUpperCase() : '?';
+  DOM.headerEmpName.textContent = formattedName;
   DOM.headerEmployerName.textContent = sessionData.employer.name;
 
   const now = new Date();
   const timeOfDay = now.getHours() < 12 ? 'morning' : (now.getHours() < 17 ? 'afternoon' : 'evening');
-  const firstName = sessionData.employee.name.split(' ')[0];
-  DOM.displayGreetingName.textContent = `Good ${timeOfDay}, ${firstName}`;
+  const greetingName = fmtGreetingName(sessionData.employee.name);
+  DOM.displayGreetingName.textContent = `Good ${timeOfDay}, ${greetingName}`;
   DOM.displayGreetingDate.textContent = `${now.toLocaleDateString('en-US', { weekday: 'long' })} · ${now.toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })}`;
 
   const empIdText = document.getElementById('displayEmployeeIdText');

@@ -3,6 +3,13 @@
  * Enterprise UX, Editorial Dashboard & Slide-Out Attendance Drawer
  */
 
+const fmtPersonName = (n) => (window.formatPersonName ? window.formatPersonName(n) : String(n || '').trim());
+const fmtAdminGreeting = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s || s.includes('_')) return s;
+  return window.formatGreetingName ? window.formatGreetingName(s) : fmtPersonName(s);
+};
+
 let drawerMapInstance = null;
 let currentEmployerSession = null;
 let cachedAttendanceRecords = [];
@@ -325,11 +332,14 @@ async function handleAdminLogout() {
 function setupLoggedInAdmin(session) {
   document.getElementById('sidebarOrgName').textContent = session.employer.name;
   document.getElementById('headerOrgName').textContent = `${session.employer.name} (${session.employer.id})`;
-  document.getElementById('sidebarAdminUser').textContent = session.admin_username;
-  document.getElementById('sidebarAdminInitial').textContent = session.admin_username.charAt(0).toUpperCase();
+  const adminDisplayRaw = String(session.admin_username || '').trim();
+  const adminDisplayLabel = adminDisplayRaw.includes('_') ? adminDisplayRaw : fmtPersonName(adminDisplayRaw);
+  const adminGreetingLabel = fmtAdminGreeting(adminDisplayRaw);
+  document.getElementById('sidebarAdminUser').textContent = adminDisplayLabel;
+  document.getElementById('sidebarAdminInitial').textContent = adminDisplayLabel ? adminDisplayLabel.charAt(0).toUpperCase() : 'A';
 
   const now = new Date();
-  document.getElementById('greetingHeadline').textContent = `Good ${getTimeOfDay()}, ${session.admin_username}`;
+  document.getElementById('greetingHeadline').textContent = `Good ${getTimeOfDay()}, ${adminGreetingLabel}`;
   document.getElementById('greetingDate').textContent = `${now.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${session.employer.office_name}`;
 
   if (window.SessionTimeoutManager) {
@@ -485,9 +495,9 @@ function renderCurrentlyWorkingTable(records) {
       <tr onclick="openAttendanceDrawer('${r.id}')">
         <td>
           <div class="table-user-cell">
-            <div class="user-avatar">${r.employee_name.charAt(0)}</div>
+            <div class="user-avatar">${escapeHtml(fmtPersonName(r.employee_name || 'E').charAt(0).toUpperCase())}</div>
             <div>
-              <div style="font-weight: 600;">${r.employee_name}</div>
+              <div style="font-weight: 600;">${escapeHtml(fmtPersonName(r.employee_name))}</div>
               <div style="font-size: 11px; color: var(--color-text-muted);">${r.employee_id}</div>
             </div>
           </div>
@@ -549,7 +559,7 @@ function renderActivityFeed(records) {
         <span class="activity-time">${time}</span>
         <span class="activity-dot ${isCompleted ? 'dot-checkout' : 'dot-checkin'}"></span>
         <div class="activity-content">
-          <strong>${r.employee_name}</strong> ${dutyText}
+          <strong>${escapeHtml(fmtPersonName(r.employee_name))}</strong> ${dutyText}
           <div class="activity-sub">GPS: ±${r.checkin_accuracy}m · ${dutySub}</div>
         </div>
       </li>
@@ -1116,9 +1126,9 @@ function renderAttendanceDailyRow(r, dateStr, isInsideDedicatedTeamGroup = false
     <tr id="att-row-${r.id}" class="${hoursMeta.rowClass}" onclick="openAttendanceDrawer('${r.id}')" style="cursor: pointer;">
       <td>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <div class="table-emp-avatar">${escapeHtml((r.employee_name || 'E').charAt(0))}</div>
+          <div class="table-emp-avatar">${escapeHtml(fmtPersonName(r.employee_name || 'E').charAt(0).toUpperCase())}</div>
           <div>
-            <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(r.employee_name || 'Staff')}</div>
+            <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(fmtPersonName(r.employee_name) || 'Staff')}</div>
             <div style="font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono);">${escapeHtml(r.employee_id || '')} · ${escapeHtml(r.department || 'CDER')}</div>
             ${r.is_holiday_work ? `
               <div style="margin-top: 3px;">
@@ -1192,7 +1202,7 @@ function renderAttendanceDailyRow(r, dateStr, isInsideDedicatedTeamGroup = false
           <button class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); openPersonTimesheet('${escapeHtml(r.employee_id)}')" title="View cumulative timesheet for this employee">
             Timesheet
           </button>
-          <button class="btn btn-danger" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); handleDeleteAttendance('${r.id}', '${escapeHtml(r.employee_name)}')" title="Delete attendance record">
+          <button class="btn btn-danger" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); handleDeleteAttendance('${r.id}', '${escapeHtml(fmtPersonName(r.employee_name))}')" title="Delete attendance record">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
           </button>
         </div>
@@ -1661,7 +1671,7 @@ async function openAttendanceDrawer(recordId) {
 
     const { record, breaks } = data;
 
-    document.getElementById('drawerEmployeeName').textContent = `${record.employee_name} (${record.department})`;
+    document.getElementById('drawerEmployeeName').textContent = `${fmtPersonName(record.employee_name)} (${record.department})`;
     document.getElementById('drawerRecordMeta').textContent = `Record ID: ${record.id} · Server Timestamp: ${new Date(record.checkin_server_timestamp).toLocaleString()}`;
 
     // Team & Territory
@@ -1817,7 +1827,7 @@ async function openAttendanceDrawer(recordId) {
     // Wire up drawer action buttons
     const drawerDeleteBtn = document.getElementById('btnDrawerDeleteAttendance');
     if (drawerDeleteBtn) {
-      drawerDeleteBtn.onclick = () => handleDeleteAttendance(record.id, record.employee_name);
+      drawerDeleteBtn.onclick = () => handleDeleteAttendance(record.id, fmtPersonName(record.employee_name));
     }
     const drawerTimesheetBtn = document.getElementById('btnDrawerOpenTimesheet');
     if (drawerTimesheetBtn) {
@@ -1884,10 +1894,10 @@ function renderDrawerMap(record) {
     const isTravel = record.work_mode === 'TRAVEL';
     const isField = record.work_mode === 'FIELD_WORK';
     const checkinPopup = isTravel
-      ? `<b>Check-In: ${escapeHtml(record.employee_name)}</b><br><span style="color:#be185d;font-weight:600;display:inline-flex;align-items:center;gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg> <span>Official Travel / Transit</span></span>${record.field_site_notes ? ': ' + escapeHtml(record.field_site_notes) : ''}<br><small>${escapeHtml(record.checkin_address || '')}</small><br>Accuracy: ±${record.checkin_accuracy}m`
+      ? `<b>Check-In: ${escapeHtml(fmtPersonName(record.employee_name))}</b><br><span style="color:#be185d;font-weight:600;display:inline-flex;align-items:center;gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg> <span>Official Travel / Transit</span></span>${record.field_site_notes ? ': ' + escapeHtml(record.field_site_notes) : ''}<br><small>${escapeHtml(record.checkin_address || '')}</small><br>Accuracy: ±${record.checkin_accuracy}m`
       : (isField
-        ? `<b>Check-In: ${escapeHtml(record.employee_name)}</b><br><span style="color:#0284c7;font-weight:600;display:inline-flex;align-items:center;gap:4px;">${window.Icons ? window.Icons.render('car', { size: 11 }) : ''} <span>Field Work</span></span>${record.field_site_notes ? ': ' + escapeHtml(record.field_site_notes) : ''}<br><small>${escapeHtml(record.checkin_address || '')}</small><br>Accuracy: ±${record.checkin_accuracy}m`
-        : `<b>Check-In: ${escapeHtml(record.employee_name)}</b><br>${escapeHtml(record.checkin_address || 'Office')}<br>Accuracy: ±${record.checkin_accuracy}m`);
+        ? `<b>Check-In: ${escapeHtml(fmtPersonName(record.employee_name))}</b><br><span style="color:#0284c7;font-weight:600;display:inline-flex;align-items:center;gap:4px;">${window.Icons ? window.Icons.render('car', { size: 11 }) : ''} <span>Field Work</span></span>${record.field_site_notes ? ': ' + escapeHtml(record.field_site_notes) : ''}<br><small>${escapeHtml(record.checkin_address || '')}</small><br>Accuracy: ±${record.checkin_accuracy}m`
+        : `<b>Check-In: ${escapeHtml(fmtPersonName(record.employee_name))}</b><br>${escapeHtml(record.checkin_address || 'Office')}<br>Accuracy: ±${record.checkin_accuracy}m`);
 
     const checkinMarker = L.marker([record.checkin_lat, record.checkin_lng]).addTo(drawerMapInstance)
       .bindPopup(checkinPopup);
@@ -1896,7 +1906,7 @@ function renderDrawerMap(record) {
 
   // Check-Out Pin
   if (hasCheckout) {
-    const checkoutPopup = `<b>Check-Out: ${escapeHtml(record.employee_name)}</b><br><small>${escapeHtml(record.checkout_address || 'Checkout Recorded')}</small><br>Accuracy: ±${record.checkout_accuracy || 0}m`;
+    const checkoutPopup = `<b>Check-Out: ${escapeHtml(fmtPersonName(record.employee_name))}</b><br><small>${escapeHtml(record.checkout_address || 'Checkout Recorded')}</small><br>Accuracy: ±${record.checkout_accuracy || 0}m`;
     const checkoutMarker = L.marker([record.checkout_lat, record.checkout_lng]).addTo(drawerMapInstance)
       .bindPopup(checkoutPopup);
     markers.push(checkoutMarker);
@@ -1951,9 +1961,9 @@ async function loadEmployees() {
       <tr id="emp-row-${escapeHtml(e.id)}">
         <td>
           <div class="table-user-cell">
-            <div class="user-avatar">${escapeHtml(e.name ? e.name.charAt(0).toUpperCase() : '?')}</div>
+            <div class="user-avatar">${escapeHtml(e.name ? fmtPersonName(e.name).charAt(0).toUpperCase() : '?')}</div>
             <div>
-              <div style="font-weight: 600;">${escapeHtml(e.name)}</div>
+              <div style="font-weight: 600;">${escapeHtml(fmtPersonName(e.name))}</div>
               <div style="font-size: 11px; color: var(--color-text-muted);">${escapeHtml(e.email)}</div>
             </div>
           </div>
@@ -1969,9 +1979,9 @@ async function loadEmployees() {
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
               <span>Timesheet</span>
             </button>
-            <button class="btn btn-secondary" onclick="handleEditEmployee('${escapeHtml(e.id)}', '${escapeHtml(e.name)}', '${escapeHtml(e.department || '')}', '${escapeHtml(e.designation || '')}')" style="padding: 4px 10px; font-size: 11px;">Edit Profile</button>
-            <button class="btn btn-secondary" onclick="handleChangeEmployeePassword('${escapeHtml(e.id)}', '${escapeHtml(e.name)}')" style="padding: 4px 10px; font-size: 11px;">Change Password</button>
-            <button class="btn btn-danger" onclick="handleDeleteEmployee('${escapeHtml(e.id)}', '${escapeHtml(e.name)}')" style="padding: 4px 10px; font-size: 11px;">Delete</button>
+            <button class="btn btn-secondary" onclick="handleEditEmployee('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}', '${escapeHtml(e.department || '')}', '${escapeHtml(e.designation || '')}')" style="padding: 4px 10px; font-size: 11px;">Edit Profile</button>
+            <button class="btn btn-secondary" onclick="handleChangeEmployeePassword('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}')" style="padding: 4px 10px; font-size: 11px;">Change Password</button>
+            <button class="btn btn-danger" onclick="handleDeleteEmployee('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}')" style="padding: 4px 10px; font-size: 11px;">Delete</button>
           </div>
         </td>
       </tr>
@@ -2521,7 +2531,7 @@ async function loadAuditLogs() {
         <tr>
           <td style="font-family: var(--font-mono); font-size: 11px;">${new Date(l.timestamp).toISOString()}</td>
           <td><strong>${l.event_type}</strong></td>
-          <td>${l.employee_name || l.employee_id || 'System'}</td>
+          <td>${escapeHtml(l.employee_name ? fmtPersonName(l.employee_name) : (l.employee_id || 'System'))}</td>
           <td>${getStatusBadge(l.status)}</td>
           <td style="font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted);">${l.client_ip}</td>
           <td style="font-family: var(--font-mono); font-size: 11px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${l.details_json}">
@@ -2973,7 +2983,7 @@ async function loadTimesheetsView(preselectedEmpId) {
       empSelect.innerHTML = '<option value="">-- Choose Field Worker / Employee --</option>' +
         data.employees.map(e => `
           <option value="${escapeHtml(e.id)}" ${e.id === activeId ? 'selected' : ''}>
-            ${escapeHtml(e.name)} (${escapeHtml(e.id)}) · ${escapeHtml(e.department || 'CDER')}
+            ${escapeHtml(fmtPersonName(e.name))} (${escapeHtml(e.id)}) · ${escapeHtml(e.department || 'CDER')}
           </option>
         `).join('');
 
@@ -3059,14 +3069,14 @@ async function loadEmployeeTimesheet(empId) {
     if (btnPrint) btnPrint.disabled = false;
 
     // Populate Employee Profile Header
-    document.getElementById('tsEmployeeName').textContent = employee.name || 'Unnamed Employee';
+    document.getElementById('tsEmployeeName').textContent = fmtPersonName(employee.name) || 'Unnamed Employee';
     document.getElementById('tsEmployeeId').textContent = employee.id || empId;
     document.getElementById('tsDepartment').textContent = employee.department || 'CDER';
     document.getElementById('tsDesignation').textContent = employee.designation || 'Field Research Staff';
     document.getElementById('tsTeam').textContent = employee.team_name || 'Direct Assignment';
     document.getElementById('tsTerritory').textContent = (employee.district ? `${employee.district}, ` : '') + (employee.state || 'AIIMS HQ');
     document.getElementById('tsEmail').textContent = employee.email || 'N/A';
-    document.getElementById('tsAvatar').textContent = employee.name ? employee.name.charAt(0).toUpperCase() : '?';
+    document.getElementById('tsAvatar').textContent = employee.name ? fmtPersonName(employee.name).charAt(0).toUpperCase() : '?';
 
     // Populate 6 Cumulative KPI Metric Cards
     document.getElementById('tsStatTotalShifts').textContent = summary.totalRecords || 0;
@@ -3154,11 +3164,11 @@ function renderTimesheetSessions(records) {
 
     // Photos
     const checkinPhoto = r.checkin_photo 
-      ? `<img src="${getAuthenticatedPhotoUrl(r.checkin_photo)}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkin_photo}', 'Check-in: ${escapeHtml(r.employee_name || '')} (${dateStr})')" title="View check-in photo" alt="Checkin">`
+      ? `<img src="${getAuthenticatedPhotoUrl(r.checkin_photo)}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkin_photo}', 'Check-in: ${escapeHtml(fmtPersonName(r.employee_name || ''))} (${dateStr})')" title="View check-in photo" alt="Checkin">`
       : '<span style="color: var(--color-text-muted); font-size: 11px;">--</span>';
 
     const checkoutPhoto = r.checkout_photo 
-      ? `<img src="${getAuthenticatedPhotoUrl(r.checkout_photo)}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkout_photo}', 'Checkout: ${escapeHtml(r.employee_name || '')} (${dateStr})')" title="View checkout photo" alt="Checkout">`
+      ? `<img src="${getAuthenticatedPhotoUrl(r.checkout_photo)}" class="timesheet-photo-thumb" onclick="openPhotoLightbox('${r.checkout_photo}', 'Checkout: ${escapeHtml(fmtPersonName(r.employee_name || ''))} (${dateStr})')" title="View checkout photo" alt="Checkout">`
       : '<span style="color: var(--color-text-muted); font-size: 11px;">--</span>';
 
     // Location coordinates
@@ -3539,7 +3549,7 @@ function renderHotelStaysList(stays) {
           <!-- Top Row: Employee & Stay Status -->
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-weight: 700; font-size: 13px; color: var(--color-text-primary);">${escapeHtml(s.employee_name || 'Staff Member')}</span>
+              <span style="font-weight: 700; font-size: 13px; color: var(--color-text-primary);">${escapeHtml(fmtPersonName(s.employee_name) || 'Staff Member')}</span>
               <span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${escapeHtml(s.employee_id || '')}</span>
               <span style="font-size: 11px; color: var(--color-text-tertiary);">${escapeHtml(s.department || 'CDER')}</span>
               <span class="badge ${isHomeStay ? 'badge-info' : 'badge-neutral'}" style="font-size: 10px; ${isHomeStay ? 'background: #e0f2fe; color: #0369a1;' : ''}">${isHomeStay ? 'Home Stay' : 'Hotel Stay'}</span>
@@ -3742,7 +3752,7 @@ function renderHotelStaysPageView() {
               <!-- Left: Worker Info & Stay Identity -->
               <div style="flex: 1; min-width: 260px;">
                 <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
-                  <span style="font-weight: 700; font-size: 14px; color: var(--color-text-primary);">${escapeHtml(s.employee_name || 'Staff Member')}</span>
+                  <span style="font-weight: 700; font-size: 14px; color: var(--color-text-primary);">${escapeHtml(fmtPersonName(s.employee_name) || 'Staff Member')}</span>
                   <span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${escapeHtml(s.employee_id || '')}</span>
                   <span style="font-size: 11px; color: var(--color-text-tertiary);">${escapeHtml(s.department || 'Field Ops')}</span>
                   ${s.team_name ? `<span class="badge badge-neutral" style="font-size: 10px;">${escapeHtml(s.team_name)}</span>` : ''}
@@ -4050,9 +4060,9 @@ function renderUnmarkedStaffTable(list) {
       <tr>
         <td>
           <div style="display: flex; align-items: center; gap: 9px;">
-            <div class="table-emp-avatar">${escapeHtml((emp.name || 'E').charAt(0))}</div>
+            <div class="table-emp-avatar">${escapeHtml(fmtPersonName(emp.name || 'E').charAt(0).toUpperCase())}</div>
             <div>
-              <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(emp.name || '')}</div>
+              <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(fmtPersonName(emp.name || ''))}</div>
               <div style="font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono);">${escapeHtml(emp.id || '')}</div>
             </div>
           </div>
@@ -4121,9 +4131,9 @@ function renderRecordedLeavesTable(list) {
       <tr>
         <td>
           <div style="display: flex; align-items: center; gap: 9px;">
-            <div class="table-emp-avatar">${escapeHtml((lev.employee_name || 'E').charAt(0))}</div>
+            <div class="table-emp-avatar">${escapeHtml(fmtPersonName(lev.employee_name || 'E').charAt(0).toUpperCase())}</div>
             <div>
-              <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(lev.employee_name || '')}</div>
+              <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(fmtPersonName(lev.employee_name || ''))}</div>
               <div style="font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono);">${escapeHtml(lev.employee_id || '')} · ${escapeHtml(lev.department || 'CDER')}</div>
             </div>
           </div>
@@ -4148,7 +4158,7 @@ function renderRecordedLeavesTable(list) {
             ${lev.status !== 'APPROVED' && lev.status !== 'REGULARIZED' ? `
               <button type="button" class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="handleApproveLeave('${lev.id}', 'APPROVED')" title="Approve leave">Approve</button>
             ` : ''}
-            <button type="button" class="btn btn-danger" style="padding: 3px 8px; font-size: 11px;" onclick="handleDeleteLeave('${lev.id}', '${escapeHtml(lev.employee_name)}')" title="Delete leave record">
+            <button type="button" class="btn btn-danger" style="padding: 3px 8px; font-size: 11px;" onclick="handleDeleteLeave('${lev.id}', '${escapeHtml(fmtPersonName(lev.employee_name))}')" title="Delete leave record">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             </button>
           </div>
@@ -4229,7 +4239,7 @@ function openAlterAttendanceModal(employeeId, defaultDate, attendanceId, leaveId
   const siteInp = document.getElementById('alterSiteNotes');
   const statusEl = document.getElementById('alterModalCurrentStatus');
 
-  if (nameEl) nameEl.textContent = emp ? (emp.name || emp.employee_name || employeeId) : employeeId;
+  if (nameEl) nameEl.textContent = emp ? (fmtPersonName(emp.name || emp.employee_name) || employeeId) : employeeId;
   if (metaEl) {
     metaEl.textContent = emp
       ? `${employeeId} · ${emp.department || 'Field Department'} · ${emp.team_name || 'Field Unit'}`
@@ -4400,7 +4410,7 @@ async function openRecordLeaveModal(prefillEmpId) {
         select.innerHTML = '<option value="">-- Select Field Worker --</option>' +
           data.employees.map(e => `
             <option value="${escapeHtml(e.id)}" ${e.id === prefillEmpId ? 'selected' : ''}>
-              ${escapeHtml(e.name)} (${escapeHtml(e.id)} - ${escapeHtml(e.department || 'Field')})
+              ${escapeHtml(fmtPersonName(e.name))} (${escapeHtml(e.id)} - ${escapeHtml(e.department || 'Field')})
             </option>
           `).join('');
       }

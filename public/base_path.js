@@ -45,6 +45,59 @@
 
   global.appUrl = appUrl;
 
+  var NAME_SALUTATIONS = {
+    dr: 'Dr.',
+    'dr.': 'Dr.',
+    mr: 'Mr.',
+    'mr.': 'Mr.',
+    mrs: 'Mrs.',
+    'mrs.': 'Mrs.',
+    ms: 'Ms.',
+    'ms.': 'Ms.',
+    prof: 'Prof.',
+    'prof.': 'Prof.',
+    shri: 'Shri',
+    'shri.': 'Shri',
+    smt: 'Smt.',
+    'smt.': 'Smt.'
+  };
+
+  function capitalizeSegment(seg) {
+    if (!seg) return '';
+    return seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase();
+  }
+
+  function formatPersonName(rawName) {
+    if (rawName == null) return '';
+    var cleaned = String(rawName).trim().replace(/\s+/g, ' ');
+    if (!cleaned) return '';
+    return cleaned.split(' ').map(function(word) {
+      var lower = word.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(NAME_SALUTATIONS, lower)) {
+        return NAME_SALUTATIONS[lower];
+      }
+      if (word.indexOf('-') !== -1) {
+        return word.split('-').map(capitalizeSegment).join('-');
+      }
+      return capitalizeSegment(word);
+    }).join(' ');
+  }
+
+  function formatGreetingName(rawName) {
+    var formatted = formatPersonName(rawName);
+    if (!formatted) return '';
+    var parts = formatted.split(' ').filter(Boolean);
+    if (parts.length === 0) return '';
+    var firstLower = parts[0].toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAME_SALUTATIONS, firstLower) && parts.length > 1) {
+      return parts[0] + ' ' + parts[1];
+    }
+    return parts[0];
+  }
+
+  global.formatPersonName = formatPersonName;
+  global.formatGreetingName = formatGreetingName;
+
   function readCookie(name) {
     try {
       var cookies = (global.document && global.document.cookie) ? global.document.cookie.split(';') : [];

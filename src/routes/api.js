@@ -22,6 +22,7 @@ const fieldSiteService = require('../services/field_site_service');
 const hotelVerificationService = require('../services/hotel_verification_service');
 const csvService = require('../services/csv_service');
 const totpService = require('../services/totp_service');
+const { formatPersonName, normalizeNameFields } = require('../utils/name_format');
 const {
   extractToken,
   extractAllCookieTokens,
@@ -244,6 +245,7 @@ router.get('/employees', requireAuthenticatedAdmin, async (req, res) => {
     }
 
     const result = await query(sql, params);
+    const normalizedEmployees = result.rows.map(normalizeNameFields);
     const paginationMeta = (!isNaN(pageNum) && !isNaN(limitNum)) ? {
       page: pageNum,
       limit: limitNum,
@@ -255,8 +257,8 @@ router.get('/employees', requireAuthenticatedAdmin, async (req, res) => {
 
     res.json({
       success: true,
-      employees: result.rows,
-      data: { employees: result.rows, pagination: paginationMeta },
+      employees: normalizedEmployees,
+      data: { employees: normalizedEmployees, pagination: paginationMeta },
       pagination: paginationMeta
     });
   } catch (err) { return handleApiError(res, req, err); }
@@ -313,7 +315,7 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
     }
 
     const current = empRes.rows[0];
-    const newName = name !== undefined ? String(name).trim() : current.name;
+    const newName = name !== undefined ? formatPersonName(name) : formatPersonName(current.name);
     const newDept = department !== undefined ? String(department).trim() : current.department;
     const newDesig = designation !== undefined ? String(designation).trim() : current.designation;
     const newTeam = team_id !== undefined ? team_id : current.team_id;
@@ -484,9 +486,10 @@ router.post('/auth/employee/login', authService.rateLimitMiddleware(authService.
     setSessionCookie(res, req, session.token);
 
     const { password: _, pin: __, face_descriptor: ___, face_photo: ____, ...safeEmployee } = employee;
+    safeEmployee.name = formatPersonName(safeEmployee.name);
     const { admin_password: _____, ...safeEmployer } = employer;
 
-    res.json({ success: true, token: session.token, message: `Welcome back, ${employee.name}!`, employee: safeEmployee, employer: safeEmployer });
+    res.json({ success: true, token: session.token, message: `Welcome back, ${safeEmployee.name}!`, employee: safeEmployee, employer: safeEmployer });
   } catch (err) { return handleApiError(res, req, err); }
 });
 
@@ -802,7 +805,7 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
             is_active, is_admin, team_id, state, district, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
         [
-          newEmpId, effectiveOrgId, name.trim(), dobCheck.dob, emailCheck.email,
+          newEmpId, effectiveOrgId, formatPersonName(name), dobCheck.dob, emailCheck.email,
           phoneCheck.phone,
           department ? department.trim() : 'CDER',
           designation ? designation.trim() : 'PRS-1',
@@ -851,6 +854,7 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
     const createdEmployee = createdRes.rows[0];
 
     const { password: _, pin: __, face_descriptor: ___, ...safeEmployee } = createdEmployee;
+    safeEmployee.name = formatPersonName(safeEmployee.name);
     const { admin_password: ____, ...safeEmployer } = employer;
 
     // Single-Active-Session Policy: newly registered employee cannot have a prior session,
@@ -940,6 +944,7 @@ router.post('/auth/employee/face-login', authService.rateLimitMiddleware(authSer
     });
 
     setSessionCookie(res, req, session.token);
+    matchedEmp.name = formatPersonName(matchedEmp.name);
     const { admin_password: _, ...safeEmployer } = employer;
     res.json({ success: true, token: session.token, message: `Face recognized! Welcome back, ${matchedEmp.name}.`, employee: matchedEmp, employer: safeEmployer, confidence: matchResult.confidence });
   } catch (err) { return handleApiError(res, req, err); }
@@ -2086,7 +2091,7 @@ router.get('/admin/hotel-stays', requireAuthenticatedAdmin, async (req, res) => 
 
     sql += ' ORDER BY s.created_at DESC';
     const result = await query(sql, params);
-    res.json({ success: true, stays: result.rows.map(attachStayType) });
+    res.json({ success: true, stays: result.rows.map((r) => attachStayType(normalizeNameFields(r))) });
   } catch (err) {
     return handleApiError(res, req, err);
   }
@@ -2335,6 +2340,7 @@ async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode
   const shiftTargetHours = (orgRes.rows.length > 0 && orgRes.rows[0].shift_hours) ? parseFloat(orgRes.rows[0].shift_hours) : 8.0;
 
   for (const r of rows) {
+    if (r.employee_name) r.employee_name = formatPersonName(r.employee_name);
     const dIn = r.checkin_server_timestamp ? new Date(r.checkin_server_timestamp) : (r.created_at ? new Date(r.created_at) : null);
     const dStr = dIn ? dIn.toISOString().split('T')[0] : '';
     const isSunday = dIn ? dIn.getUTCDay() === 0 : false;
@@ -3221,7 +3227,7 @@ router.get('/admin/leaves', requireAuthenticatedAdmin, async (req, res) => {
        ORDER BY e.name ASC`,
       [employerId]
     );
-    const allEmployees = employeesRes.rows;
+    const allEmployees = employeesRes.rows.map(normalizeNameFields);
 
     // 2. Fetch all attendance records on this date
     const attendanceRes = await query(
@@ -3253,7 +3259,7 @@ router.get('/admin/leaves', requireAuthenticatedAdmin, async (req, res) => {
        ORDER BY l.created_at DESC`,
       [employerId, targetDate]
     );
-    const leaves = leavesRes.rows;
+    const leaves = leavesRes.rows.map(normalizeNameFields);
     const leaveMap = new Map();
     for (const lev of leaves) {
       leaveMap.set(lev.employee_id, lev);
@@ -4163,7 +4169,7 @@ router.get('/admin/audit-logs', requireAuthenticatedAdmin, async (req, res) => {
        ORDER BY l.timestamp DESC LIMIT $2`,
       [req.employerId, limit]
     );
-    res.json({ success: true, employer_id: req.employerId, logs: result.rows });
+    res.json({ success: true, employer_id: req.employerId, logs: result.rows.map(normalizeNameFields) });
   } catch (err) { res.status(500).json({ success: false, error: isProductionEnvironment() ? 'Internal server error' : err.message }); }
 });
 
