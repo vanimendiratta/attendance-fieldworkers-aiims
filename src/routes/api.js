@@ -2037,6 +2037,26 @@ router.post('/attendance/check-in', requireAuthenticatedEmployee, async (req, re
       return res.status(400).json({ success: false, error: 'Real-time device geolocation (latitude, longitude, accuracy) is required.' });
     }
 
+    // Production rule: Duty State / UT and Duty District MUST be chosen at check-in
+    // so the employee's team for this attendance row reflects their active duty location.
+    const cleanCheckinState = state ? String(state).trim() : '';
+    const cleanCheckinDistrict = district ? String(district).trim() : '';
+    if (!cleanCheckinState || !cleanCheckinDistrict) {
+      return res.status(400).json({
+        success: false,
+        code: 'STATE_DISTRICT_REQUIRED',
+        error: 'Please select your Duty State / UT and Duty District before checking in.'
+      });
+    }
+    const checkinStateCheck = validateStateAndDistrict(cleanCheckinState, cleanCheckinDistrict);
+    if (!checkinStateCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_STATE_DISTRICT',
+        error: checkinStateCheck.error || 'Please select a valid Indian State / UT and District for check-in.'
+      });
+    }
+
     const numLat = parseFloat(latitude);
     const numLng = parseFloat(longitude);
     const numAcc = parseFloat(accuracy);
@@ -2065,7 +2085,7 @@ router.post('/attendance/check-in', requireAuthenticatedEmployee, async (req, re
       employee, photoData: photo, latitude: numLat, longitude: numLng, accuracy: numAcc,
       clientTimestamp: client_timestamp, idempotencyKey: idempotency_key,
       workMode: work_mode || 'FIELD_WORK', fieldSiteNotes: field_site_notes || null,
-      teamId: team_id || null, state: state || null, district: district || null,
+      teamId: team_id || null, state: checkinStateCheck.state, district: checkinStateCheck.district,
       punchLocationType: punch_location_type || 'FIELD_SITE',
       hotelStayId: hotel_stay_id || null,
       hotelName: hotel_name || null,
@@ -2643,15 +2663,15 @@ async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode
   const params = [employerId];
   let sql = `
     SELECT a.*, e.name AS employee_name, e.department, e.designation, e.email,
-           COALESCE(t.id, e.team_id, a.team_id) AS team_id,
+           COALESCE(t.id, a.team_id, e.team_id) AS team_id,
            t.id AS dedicated_team_id,
            COALESCE(t.name, 'Direct Assignment') AS team_name,
-           COALESCE(e.state, a.state, t.state) AS state,
-           COALESCE(e.district, a.district, t.district) AS district,
+           COALESCE(a.state, e.state, t.state) AS state,
+           COALESCE(a.district, e.district, t.district) AS district,
            o.name AS employer_name, o.office_name, o.office_lat, o.office_lng, o.geofence_radius_m
     FROM attendance a
     JOIN employees e ON a.employee_id = e.id
-    LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+    LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
     JOIN organizations o ON a.employer_id = o.id
     WHERE a.employer_id = $1
   `;
@@ -3240,7 +3260,7 @@ router.get('/admin/employees/:id/timesheet', requireAuthenticatedAdmin, async (r
              COALESCE(t.name, 'Direct Assignment') AS team_name
       FROM attendance a
       JOIN employees e ON a.employee_id = e.id
-      LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+      LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
       WHERE a.employer_id = $1 AND a.employee_id = $2
     `;
 
@@ -3396,7 +3416,7 @@ router.get('/admin/employees/:id/timesheet/export.csv', requireAuthenticatedAdmi
              COALESCE(t.name, 'Direct Assignment') AS team_name
       FROM attendance a
       JOIN employees e ON a.employee_id = e.id
-      LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+      LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
       WHERE a.employer_id = $1 AND a.employee_id = $2
     `;
 
@@ -4153,7 +4173,7 @@ router.get('/admin/attendance/:id', requireAuthenticatedAdmin, async (req, res) 
               o.name AS employer_name, o.office_name, o.office_lat, o.office_lng, o.geofence_radius_m, o.max_gps_accuracy_m
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+       LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
        JOIN organizations o ON a.employer_id = o.id
        WHERE a.id = $1 AND a.employer_id = $2`,
       [req.params.id, req.employerId]

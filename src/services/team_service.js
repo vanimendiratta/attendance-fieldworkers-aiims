@@ -303,7 +303,7 @@ class TeamService {
         COUNT(a.id) AS count
       FROM attendance a
       JOIN employees e ON a.employee_id = e.id
-      LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+      LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
       WHERE a.employer_id = $1 AND a.created_at::date = $2::date
       GROUP BY 1, 2, 3, 4, 5`,
       [employerId, targetDate]

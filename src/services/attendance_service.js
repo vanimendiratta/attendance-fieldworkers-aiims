@@ -9,7 +9,8 @@ const photoService                             = require('./photo_service');
 const imageStorageService                      = require('./image_storage_service');
 const storageService                           = require('./storage_service');
 const redcapClient                             = require('./sql_sync_client');
-const { matchStateAndDistrict }                = require('../data/india_states_districts');
+const teamService                              = require('./team_service');
+const { matchStateAndDistrict, validateStateAndDistrict } = require('../data/india_states_districts');
 
 /**
  * Attendance Service (PostgreSQL async version)
@@ -61,7 +62,7 @@ class AttendanceService {
               o.name AS employer_name, o.office_name, o.timezone
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+       LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
        JOIN organizations o ON a.employer_id = o.id
        WHERE a.employee_id = $1 AND a.attendance_status IN ('CHECKED_IN', 'ON_BREAK')
        ORDER BY a.created_at DESC
@@ -269,10 +270,10 @@ class AttendanceService {
       if (!resolvedHotelName) resolvedHotelName = reverseDetails.placeName;
     }
 
-    // 9. Resolve team / state / district
-    let finalTeamId  = teamId || employee.team_id || null;
-    let finalState   = state    ? String(state).trim()    : null;
+    // 9. Resolve team / state / district dynamically from CHECK-IN choice (NOT registration)
+    let finalState    = state    ? String(state).trim()    : null;
     let finalDistrict = district ? String(district).trim() : null;
+    let finalTeamId   = teamId   || null;
 
     if (finalTeamId && (!finalState || !finalDistrict)) {
       const teamRes = await query('SELECT * FROM teams WHERE id = $1', [finalTeamId]);
@@ -283,8 +284,25 @@ class AttendanceService {
       }
     }
 
-    if (!finalState    && employee.state)    finalState    = employee.state;
+    if (finalState && finalDistrict) {
+      const stateCheck = validateStateAndDistrict(finalState, finalDistrict);
+      if (stateCheck.valid) {
+        finalState = stateCheck.state;
+        finalDistrict = stateCheck.district;
+      }
+      // Always assign the team matching the CHECK-IN State/District (unless explicitly passed)
+      if (!teamId) {
+        const autoTeam = await teamService.ensureAutoTeamForLocation(org.id, finalState, finalDistrict).catch(() => null);
+        if (autoTeam && autoTeam.id) {
+          finalTeamId = autoTeam.id;
+        }
+      }
+    }
+
+    // Only fall back to employee profile if check-in did not supply state/district
+    if (!finalState && employee.state) finalState = employee.state;
     if (!finalDistrict && employee.district) finalDistrict = employee.district;
+    if (!finalTeamId && employee.team_id) finalTeamId = employee.team_id;
 
     if (!finalState || !finalDistrict) {
       const parsed = matchStateAndDistrict({ state: reverseAddress, city: reverseAddress });
@@ -413,7 +431,7 @@ class AttendanceService {
               COALESCE(a.district, e.district, t.district) AS district
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+       LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
        WHERE a.id = $1`,
       [attendanceId]
     );
@@ -767,7 +785,7 @@ class AttendanceService {
               COALESCE(a.district, e.district, t.district) AS district
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
+       LEFT JOIN teams t ON t.id = COALESCE(a.team_id, e.team_id)
        WHERE a.id = $1`,
       [session.id]
     );

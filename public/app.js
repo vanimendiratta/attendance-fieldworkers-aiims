@@ -3483,8 +3483,14 @@ DOM.btnConfirmSubmission.addEventListener('click', async () => {
   const idempotencyKey = `punch_${state.currentEmployee?.id || 'emp'}_${Date.now()}`;
 
   try {
-    const activeState = DOM.selectFieldState?.value || state.currentEmployee?.state || null;
-    const activeDistrict = DOM.selectFieldDistrict?.value || state.currentEmployee?.district || null;
+    const activeState = (DOM.selectFieldState?.value || '').trim();
+    const activeDistrict = (DOM.selectFieldDistrict?.value || '').trim();
+    if (state.flowMode === 'CHECK_IN' && (!activeState || !activeDistrict)) {
+      DOM.btnConfirmSubmission.disabled = false;
+      DOM.btnConfirmSubmission.textContent = 'Confirm Check-In';
+      showModalFeedback('Please select your Duty State / UT and Duty District before checking in.', 'error');
+      return;
+    }
     const activeTeamId = state.currentEmployee?.team_id || null;
 
     const payload = {
