@@ -2824,27 +2824,29 @@ function renderGeofencesTable() {
 
     const isStrict = g.policy === 'STRICT_BLOCK';
     const policyBadge = isStrict
-      ? `<span class="badge badge-danger">Strict Block</span>`
-      : `<span class="badge badge-warning">Allow & Flag</span>`;
+      ? `<span class="badge badge-danger" style="white-space: nowrap;">Strict Block</span>`
+      : `<span class="badge badge-warning" style="white-space: nowrap;">Allow &amp; Flag</span>`;
 
     return `
       <tr>
-        <td>
-          <div style="font-weight: 600; color: var(--color-text-primary);">${escapeHtml(g.name)}</div>
-          ${g.address ? `<div style="font-size: 11px; color: var(--color-text-muted);">${escapeHtml(g.address)}</div>` : ''}
-          ${g.isPrimaryOffice ? `<span style="font-size: 10px; background: var(--color-surface-subtle); padding: 2px 6px; border-radius: 4px; color: var(--color-text-tertiary);">Primary Base</span>` : ''}
+        <td style="min-width: 200px;">
+          <div style="font-weight: 600; color: var(--color-text-primary); line-height: 1.3;">${escapeHtml(g.name)}</div>
+          ${g.address ? `<div style="font-size: 11px; color: var(--color-text-muted); margin-top: 2px; line-height: 1.3;">${escapeHtml(g.address)}</div>` : ''}
+          ${g.isPrimaryOffice ? `<span style="display: inline-block; margin-top: 3px; font-size: 10px; background: var(--color-surface-subtle); padding: 2px 6px; border-radius: 4px; color: var(--color-text-tertiary);">Primary Base</span>` : ''}
         </td>
-        <td style="font-size: 12px; color: var(--color-text-secondary);">${escapeHtml(regionLabel)}</td>
-        <td>${typeBadge}</td>
-        <td style="font-family: var(--font-mono); font-size: 12px;">${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E</td>
-        <td><span style="font-weight: 500;">${Math.round(radius)}m</span></td>
-        <td>${policyBadge}</td>
+        <td style="font-size: 12px; color: var(--color-text-secondary); white-space: nowrap;">${escapeHtml(regionLabel)}</td>
+        <td style="white-space: nowrap;">${typeBadge}</td>
+        <td style="font-family: var(--font-mono); font-size: 12px; white-space: nowrap;">${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E</td>
+        <td style="white-space: nowrap;"><span style="font-weight: 500;">${Math.round(radius)}m</span></td>
+        <td style="white-space: nowrap;">${policyBadge}</td>
         <td style="text-align: right; white-space: nowrap;">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="previewGeofenceOnMap(${lat}, ${lng}, ${radius}, '${escapeHtml(g.name)}')">Preview</button>
-          ${!g.isPrimaryOffice ? `
-            <button type="button" class="btn btn-secondary btn-sm" onclick="openGeofenceModal('${g.id}')">Edit</button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteGeofence('${g.id}', '${escapeHtml(g.name)}')">Delete</button>
-          ` : ''}
+          <div style="display: inline-flex; gap: 6px; align-items: center;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="previewGeofenceOnMap(${lat}, ${lng}, ${radius}, '${escapeHtml(g.name)}')">Preview</button>
+            ${!g.isPrimaryOffice ? `
+              <button type="button" class="btn btn-secondary btn-sm" onclick="openGeofenceModal('${g.id}')">Edit</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteGeofence('${g.id}', '${escapeHtml(g.name)}')">Delete</button>
+            ` : ''}
+          </div>
         </td>
       </tr>
     `;

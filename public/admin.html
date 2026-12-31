@@ -1099,7 +1099,7 @@
           </div>
 
           <!-- Multi-Location & Hotel Geofences Management -->
-          <div class="surface-card" style="max-width: 960px; margin-top: 24px;">
+          <div class="surface-card" style="width: 100%; margin-top: 24px;">
             <div class="surface-card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
               <div>
                 <h3 class="surface-card-title">Approved Workplace & Hotel Geofences</h3>
@@ -1138,17 +1138,17 @@
               </div>
 
               <!-- Geofences List Table -->
-              <div class="table-container" style="margin-bottom: 24px;">
-                <table class="data-table" id="geofencesTable">
+              <div class="table-container" style="margin-bottom: 24px; overflow-x: auto;">
+                <table class="data-table" id="geofencesTable" style="min-width: 820px; width: 100%;">
                   <thead>
                     <tr>
-                      <th>Name / Location</th>
-                      <th>State / District</th>
-                      <th>Type</th>
-                      <th>Coordinates (Lat, Lng)</th>
-                      <th>Radius</th>
-                      <th>Policy</th>
-                      <th style="text-align: right;">Actions</th>
+                      <th style="min-width: 210px;">Name / Location</th>
+                      <th style="min-width: 130px;">State / District</th>
+                      <th style="white-space: nowrap;">Type</th>
+                      <th style="white-space: nowrap;">Coordinates (Lat, Lng)</th>
+                      <th style="white-space: nowrap;">Radius</th>
+                      <th style="white-space: nowrap;">Policy</th>
+                      <th style="text-align: right; white-space: nowrap;">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="geofencesTableBody">
@@ -2084,7 +2084,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=5"></script>
-  <script src="admin.js?v=27"></script>
+  <script src="admin.js?v=28"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">
