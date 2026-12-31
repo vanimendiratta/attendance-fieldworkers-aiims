@@ -55,7 +55,7 @@ const { getCookiePath } = require('../utils/base_path');
 function setSessionCookie(res, req, token) {
   const cookiePath = getCookiePath(req);
   const secureFlag = shouldUseSecureCookie(req) ? '; Secure' : '';
-  const mainCookie = `attendance_session=${token}; Path=${cookiePath}; Max-Age=1800; HttpOnly; SameSite=Lax${secureFlag}`;
+  const mainCookie = `attendance_session=${token}; Path=${cookiePath}; Max-Age=900; HttpOnly; SameSite=Lax${secureFlag}`;
   if (cookiePath !== '/') {
     // Clear any legacy root-scoped session cookie so it cannot shadow the subpath cookie
     res.setHeader('Set-Cookie', [

@@ -27,7 +27,7 @@ async function executeQuery(sql, params) {
  *  - Bulk revocation on credential change or deactivation
  */
 
-const INACTIVITY_TIMEOUT_MS = parseInt(process.env.SESSION_INACTIVITY_TIMEOUT_MS, 10) || (30 * 60 * 1000); // 30 minutes
+const INACTIVITY_TIMEOUT_MS = parseInt(process.env.SESSION_INACTIVITY_TIMEOUT_MS, 10) || (15 * 60 * 1000); // 15 minutes
 const MAX_ADMIN_CONCURRENT_SESSIONS = Math.max(1, parseInt(process.env.MAX_ADMIN_CONCURRENT_SESSIONS, 10) || 5);
 
 function getMaxConcurrentSessions(sessionType) {

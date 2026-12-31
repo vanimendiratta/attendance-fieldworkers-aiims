@@ -16,7 +16,7 @@
 (function() {
   'use strict';
 
-  const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
+  const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
   const THROTTLE_INTERVAL_MS  = 10 * 1000;      // 10 seconds throttle for local storage updates
 
   const STORAGE_KEYS = {
