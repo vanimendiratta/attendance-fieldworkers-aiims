@@ -73,12 +73,14 @@
                 <span>Individual Timesheets</span>
               </a>
             </li>
+            <!-- Leave tab hidden for now
             <li>
               <a class="nav-link" data-view="viewLeave" id="navLeave">
                 <span class="nav-icon"><span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span></span>
                 <span>Leave</span>
               </a>
             </li>
+            -->
             <li>
               <a class="nav-link" data-view="viewEmsAdmin" id="navEmsAdmin">
                 <span class="nav-icon"><span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></span>
@@ -91,12 +93,14 @@
                 <span>Hotel Stays</span>
               </a>
             </li>
+            <!-- Reports tab hidden for now
             <li>
               <a class="nav-link" data-view="viewReports" id="navReports">
                 <span class="nav-icon"><span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span></span>
                 <span>Reports</span>
               </a>
             </li>
+            -->
           </ul>
         </div>
 
@@ -115,12 +119,14 @@
                 <span>Security Audit Logs</span>
               </a>
             </li>
+            <!-- REDCap Gateway tab hidden for now
             <li>
               <a class="nav-link" data-view="viewRedcap" id="navRedcap">
                 <span class="nav-icon"><span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span></span>
                 <span>REDCap Gateway</span>
               </a>
             </li>
+            -->
           </ul>
         </div>
       </nav>
@@ -158,11 +164,12 @@
             <input type="text" placeholder="Search employees, shifts..." id="adminSearchInput">
           </div>
 
-          <!-- Switch to Employee Portal -->
+          <!-- Switch to Employee Portal (hidden for now)
           <a href="./" class="btn btn-secondary" style="font-size: 12px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
             <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
             <span>Employee Portal</span>
           </a>
+          -->
 
           <!-- Active Organization Badge -->
           <div class="badge badge-neutral" id="headerOrgBadge">
@@ -184,10 +191,12 @@
               <p class="greeting-subtext" id="greetingDate">Real-time Attendance & Geofence Operations Active</p>
             </div>
             <div style="display: flex; gap: 8px;">
+              <!-- Holidays & Comp-Off button hidden for now
               <button class="btn btn-secondary" id="btnOpenHolidaysModal" style="display: inline-flex; align-items: center; gap: 6px;" title="Manage official holidays calendar and compensatory off credits">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
                 <span>Holidays &amp; Comp-Off</span>
               </button>
+              -->
               <button class="btn btn-secondary" id="btnOpenHotelStaysModal" style="display: inline-flex; align-items: center; gap: 6px;" title="View all registered field worker hotel stays, room numbers, and contact details">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 9h1m4 0h1M9 13h1m4 0h1M9 17h1m4 0h1"/></svg>
                 <span>Hotel Stays</span>
@@ -196,10 +205,12 @@
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg></span>
                 <span>Refresh</span>
               </button>
+              <!-- Export REDCap CSV button hidden for now
               <a href="api/admin/redcap/data-dictionary.csv" download class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
                 <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
                 <span>Export REDCap CSV</span>
               </a>
+              -->
             </div>
           </div>
 
