@@ -1121,6 +1121,8 @@
               <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                   <button type="button" class="btn btn-secondary btn-sm gf-filter-btn active" data-filter="ALL" id="gfFilterAll">All Geofences</button>
+                  <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="CENTRAL_TEAM" id="gfFilterCentral">Central Team</button>
+                  <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="DISTRICT" id="gfFilterDistrictBtn">District Geofences</button>
                   <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="WORKPLACE" id="gfFilterWorkplace">Workplaces & Sites</button>
                   <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="HOTEL" id="gfFilterHotel">Approved Hotels</button>
                 </div>
@@ -1957,6 +1959,8 @@
             <label class="form-label" for="gfType">Geofence Type</label>
             <select id="gfType" class="form-select" required>
               <option value="WORKPLACE">Workplace / Field Base</option>
+              <option value="DISTRICT">District Geofence</option>
+              <option value="CENTRAL_TEAM">Central Team (HQ)</option>
               <option value="HOTEL">Hotel / Outstation Stay</option>
             </select>
           </div>
@@ -2068,7 +2072,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=4"></script>
-  <script src="admin.js?v=24"></script>
+  <script src="admin.js?v=25"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

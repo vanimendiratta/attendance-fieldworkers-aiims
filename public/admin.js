@@ -2720,11 +2720,15 @@ function renderGeofencesTable() {
     const lat = parseFloat(g.latitude);
     const lng = parseFloat(g.longitude);
     const radius = parseFloat(g.radius_meters || 150);
-    const isHotel = String(g.geofence_type).toUpperCase() === 'HOTEL';
+    const gType = String(g.geofence_type).toUpperCase();
     const regionLabel = [g.district, g.state].filter(Boolean).join(', ') || '-';
-    const typeBadge = isHotel
+    const typeBadge = gType === 'HOTEL'
       ? `<span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #d97706; font-weight: 600;">HOTEL</span>`
-      : `<span class="badge" style="background: rgba(59, 130, 246, 0.15); color: #2563eb; font-weight: 600;">WORKPLACE</span>`;
+      : gType === 'DISTRICT'
+        ? `<span class="badge" style="background: rgba(99, 102, 241, 0.14); color: #4338ca; font-weight: 600;">DISTRICT</span>`
+        : gType === 'CENTRAL_TEAM'
+          ? `<span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #047857; font-weight: 600;">CENTRAL TEAM</span>`
+          : `<span class="badge" style="background: rgba(59, 130, 246, 0.15); color: #2563eb; font-weight: 600;">WORKPLACE</span>`;
 
     const isStrict = g.policy === 'STRICT_BLOCK';
     const policyBadge = isStrict

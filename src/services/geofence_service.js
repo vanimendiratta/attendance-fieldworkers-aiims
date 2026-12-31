@@ -104,7 +104,9 @@ class GeofenceService {
     workMode = 'OFFICE',
     maxAllowedAccuracy = 350,
     hotelName = null,
-    hotelAddress = null
+    hotelAddress = null,
+    state = null,
+    district = null
   }) {
     // 1. Verify coordinate presence and numerical validity
     const lat = parseFloat(latitude);
@@ -195,7 +197,22 @@ class GeofenceService {
       });
     }
 
-    // Look up active geofences in DB for employer & type if no explicit coordinates
+    // Look up active geofences in DB for employer & district/state or type if no explicit coordinates
+    if (candidateGeofences.length === 0 && employerId && state && district) {
+      const distRes = await query(
+        `SELECT * FROM geofences
+          WHERE employer_id = $1
+            AND is_active = 1
+            AND geofence_type IN ('DISTRICT', 'CENTRAL_TEAM', 'WORKPLACE')
+            AND LOWER(COALESCE(state, '')) = LOWER($2)
+            AND LOWER(COALESCE(district, '')) = LOWER($3)`,
+        [employerId, String(state).trim(), String(district).trim()]
+      );
+      if (distRes.rows.length > 0) {
+        candidateGeofences.push(...distRes.rows);
+      }
+    }
+
     if (candidateGeofences.length === 0 && employerId) {
       const dbGeofences = await query(
         'SELECT * FROM geofences WHERE employer_id = $1 AND geofence_type = $2 AND is_active = 1',
@@ -315,9 +332,144 @@ class GeofenceService {
   // ---------------------------------------------------------------------------
 
   /**
-   * List geofences for an employer
+   * Ensure a Central Team geofence exists for the main organization base.
+   * Idempotent via ON CONFLICT (id) DO NOTHING so admin edits are never overwritten.
+   */
+  async ensureCentralTeamGeofence(employerId) {
+    if (!employerId) return null;
+    const orgRes = await query(
+      'SELECT id, name, office_name, office_lat, office_lng, geofence_radius_m, geofence_policy FROM organizations WHERE id = $1',
+      [employerId]
+    );
+    const org = orgRes.rows && orgRes.rows[0];
+    if (!org || org.office_lat == null || org.office_lng == null) return null;
+
+    const hash = crypto.createHash('sha1').update(`${employerId}|CENTRAL_TEAM`).digest('hex').slice(0, 10);
+    const autoId = `geo_auto_central_${hash}`;
+    const officeName = org.office_name || org.name || 'AIIMS, New Delhi';
+    const now = new Date().toISOString();
+
+    await query(
+      `INSERT INTO geofences (
+         id, employer_id, name, geofence_type, latitude, longitude,
+         radius_meters, policy, address, state, district, is_active, created_at, updated_at
+       ) VALUES ($1,$2,$3,'CENTRAL_TEAM',$4,$5,$6,$7,$8,'Central Team',$9,1,$10,$11)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        autoId,
+        employerId,
+        `Central Team - ${officeName}`,
+        parseFloat(org.office_lat),
+        parseFloat(org.office_lng),
+        parseFloat(org.geofence_radius_m || 500),
+        org.geofence_policy || 'ALLOW_WITH_FLAG',
+        'Main organization headquarters geofence for Central Team members',
+        officeName,
+        now,
+        now
+      ]
+    );
+
+    const res = await query('SELECT * FROM geofences WHERE id = $1', [autoId]);
+    return res.rows && res.rows[0] ? res.rows[0] : null;
+  }
+
+  /**
+   * Automatically generate district-level geofences from real employee check-in coordinates.
+   * Never overwrites existing manual or edited geofences (uses ON CONFLICT DO NOTHING).
+   * @returns {Promise<{created: number, centralEnsured: boolean}>}
+   */
+  async syncAutoGeofencesFromCheckins(employerId) {
+    if (!employerId) return { created: 0, centralEnsured: false };
+    let created = 0;
+    let centralEnsured = false;
+
+    try {
+      const central = await this.ensureCentralTeamGeofence(employerId);
+      centralEnsured = Boolean(central);
+
+      const aggRes = await query(
+        `SELECT
+           COALESCE(a.state, e.state, t.state) AS state,
+           COALESCE(a.district, e.district, t.district) AS district,
+           ROUND(AVG(a.checkin_lat)::numeric, 7) AS avg_lat,
+           ROUND(AVG(a.checkin_lng)::numeric, 7) AS avg_lng,
+           COUNT(*) AS checkin_count
+         FROM attendance a
+         JOIN employees e ON a.employee_id = e.id
+         LEFT JOIN teams t ON COALESCE(a.team_id, e.team_id) = t.id
+         WHERE a.employer_id = $1
+           AND a.checkin_lat IS NOT NULL
+           AND a.checkin_lng IS NOT NULL
+           AND COALESCE(a.state, e.state, t.state) IS NOT NULL
+           AND COALESCE(a.district, e.district, t.district) IS NOT NULL
+           AND TRIM(COALESCE(a.state, e.state, t.state)) <> ''
+           AND TRIM(COALESCE(a.district, e.district, t.district)) <> ''
+         GROUP BY 1, 2`,
+        [employerId]
+      );
+
+      for (const row of aggRes.rows || []) {
+        const st = String(row.state || '').trim();
+        const dist = String(row.district || '').trim();
+        const lat = parseFloat(row.avg_lat);
+        const lng = parseFloat(row.avg_lng);
+        if (!st || !dist || st.toLowerCase() === 'unassigned' || dist.toLowerCase() === 'unassigned') continue;
+        if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+
+        // Skip if an active geofence already exists for this state & district
+        const existingRes = await query(
+          `SELECT id FROM geofences
+            WHERE employer_id = $1
+              AND is_active = 1
+              AND LOWER(COALESCE(state, '')) = LOWER($2)
+              AND LOWER(COALESCE(district, '')) = LOWER($3)
+            LIMIT 1`,
+          [employerId, st, dist]
+        );
+        if (existingRes.rows && existingRes.rows.length > 0) continue;
+
+        const hash = crypto
+          .createHash('sha1')
+          .update(`${employerId}|DISTRICT|${st.toLowerCase()}|${dist.toLowerCase()}`)
+          .digest('hex')
+          .slice(0, 10);
+        const autoId = `geo_auto_${hash}`;
+        const now = new Date().toISOString();
+
+        const ins = await query(
+          `INSERT INTO geofences (
+             id, employer_id, name, geofence_type, latitude, longitude,
+             radius_meters, policy, address, state, district, is_active, created_at, updated_at
+           ) VALUES ($1,$2,$3,'DISTRICT',$4,$5,5000,'ALLOW_WITH_FLAG',$6,$7,$8,1,$9,$10)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            autoId,
+            employerId,
+            `${dist} District Geofence`,
+            lat,
+            lng,
+            `Auto-generated from ${Number(row.checkin_count || 1)} check-in(s) in ${dist}, ${st}`,
+            st,
+            dist,
+            now,
+            now
+          ]
+        );
+        if (ins && ins.rowCount > 0) created++;
+      }
+    } catch (err) {
+      console.warn('[GEOFENCE_SERVICE] Auto-sync warning:', err.message);
+    }
+
+    return { created, centralEnsured };
+  }
+
+  /**
+   * List geofences for an employer (auto-syncs Central Team & District geofences first)
    */
   async listGeofences(employerId, { geofenceType = null, state = null, district = null, activeOnly = true } = {}) {
+    await this.syncAutoGeofencesFromCheckins(employerId);
     let sql = 'SELECT * FROM geofences WHERE employer_id = $1';
     const params = [employerId];
 
@@ -386,7 +538,7 @@ class GeofenceService {
       throw new Error('Radius must be between 1 and 50,000 meters.');
     }
 
-    const validTypes = ['WORKPLACE', 'HOTEL', 'FIELD_SITE'];
+    const validTypes = ['WORKPLACE', 'HOTEL', 'FIELD_SITE', 'DISTRICT', 'CENTRAL_TEAM'];
     const type = validTypes.includes(String(geofenceType).toUpperCase())
       ? String(geofenceType).toUpperCase()
       : 'WORKPLACE';
