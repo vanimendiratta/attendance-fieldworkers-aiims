@@ -445,6 +445,11 @@
                 <select id="attendanceFilterTeam" class="form-select" style="width: 155px; padding: 7px 12px; font-size: 13px;">
                   <option value="ALL">All Teams</option>
                 </select>
+                <select id="attendanceSortBy" class="form-select" style="width: 185px; padding: 7px 12px; font-size: 13px;" title="Sort attendance records by check-in to check-out distance">
+                  <option value="DEFAULT">Sort: Default (Newest)</option>
+                  <option value="distance_asc">Distance: Shortest First</option>
+                  <option value="distance_desc">Distance: Longest First</option>
+                </select>
               </div>
               <div style="display: flex; align-items: center; gap: 12px;">
                 <div style="font-size: 12px; color: var(--color-text-tertiary);" id="attendanceCountLabel">
@@ -1504,6 +1509,15 @@
               </div>
               <div style="font-size: 12px; color: var(--color-text-primary); font-weight: 500; line-height: 1.4;" id="drwCheckoutAddressText">Coordinates: --</div>
             </div>
+
+            <!-- Distance Between Check-In and Check-Out -->
+            <div id="drwDistanceBlock" style="display: none; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 12px; align-items: center; justify-content: space-between;">
+              <div>
+                <div style="font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase; letter-spacing: 0.5px;">Distance Covered</div>
+                <div style="font-size: 11px; color: #3b82f6; margin-top: 1px;">Straight-line distance (Check-In &rarr; Check-Out)</div>
+              </div>
+              <div id="drwDistanceValue" style="font-size: 16px; font-weight: 800; color: #1e3a8a; font-family: var(--font-mono); white-space: nowrap;">0.00 km</div>
+            </div>
           </div>
         </div>
 
@@ -2084,7 +2098,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=5"></script>
-  <script src="admin.js?v=28"></script>
+  <script src="admin.js?v=29"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

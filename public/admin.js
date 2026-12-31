@@ -38,6 +38,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (modeFilterElem) modeFilterElem.addEventListener('change', applyAttendanceFilters);
   const teamFilterElem = document.getElementById('attendanceFilterTeam');
   if (teamFilterElem) teamFilterElem.addEventListener('change', applyAttendanceFilters);
+  const sortByElem = document.getElementById('attendanceSortBy');
+  if (sortByElem) sortByElem.addEventListener('change', () => loadAttendanceRecords());
   const btnExportCsv = document.getElementById('btnExportAttendanceCsv');
   if (btnExportCsv) btnExportCsv.addEventListener('click', handleExportAttendanceCsv);
   const btnExportEmp = document.getElementById('btnExportEmployeesCsv');
@@ -671,7 +673,12 @@ async function loadAttendanceRecords() {
   if (!currentEmployerSession) return;
 
   try {
-    const res = await adminFetch(`/api/admin/attendance?employer_id=${currentEmployerSession.employer_id}`);
+    const sortBy = document.getElementById('attendanceSortBy')?.value || 'DEFAULT';
+    const params = new URLSearchParams({ employer_id: currentEmployerSession.employer_id });
+    if (sortBy === 'distance_asc' || sortBy === 'distance_desc') {
+      params.set('sort_by', sortBy);
+    }
+    const res = await adminFetch(`/api/admin/attendance?${params.toString()}`);
     const data = await res.json();
     if (!data.success) return;
 
@@ -709,6 +716,18 @@ function applyAttendanceFilters() {
     return matchSearch && matchStatus && matchMode && matchState && matchDistrict && matchTeam;
   });
 
+  const sortBy = (document.getElementById('attendanceSortBy') || {}).value || 'DEFAULT';
+  if (sortBy === 'distance_asc' || sortBy === 'distance_desc') {
+    filtered.sort((a, b) => {
+      const da = a.checkin_checkout_distance_km != null ? Number(a.checkin_checkout_distance_km) : null;
+      const db = b.checkin_checkout_distance_km != null ? Number(b.checkin_checkout_distance_km) : null;
+      if (da === null && db === null) return 0;
+      if (da === null) return 1;
+      if (db === null) return -1;
+      return sortBy === 'distance_asc' ? da - db : db - da;
+    });
+  }
+
   document.getElementById('attendanceCountLabel').textContent = `Showing ${filtered.length} of ${cachedAttendanceRecords.length} records`;
   renderAttendanceMainTable(filtered);
 }
@@ -731,6 +750,7 @@ async function handleExportAttendanceCsv() {
     const state = (document.getElementById('attendanceFilterState')?.value || 'ALL');
     const district = (document.getElementById('attendanceFilterDistrict')?.value || 'ALL');
     const team = (document.getElementById('attendanceFilterTeam')?.value || 'ALL');
+    const sortBy = (document.getElementById('attendanceSortBy')?.value || 'DEFAULT');
 
     const params = new URLSearchParams();
     if (searchTerm) params.set('search', searchTerm);
@@ -739,6 +759,7 @@ async function handleExportAttendanceCsv() {
     if (state !== 'ALL') params.set('state', state);
     if (district !== 'ALL') params.set('district', district);
     if (team !== 'ALL') params.set('team_id', team);
+    if (sortBy === 'distance_asc' || sortBy === 'distance_desc') params.set('sort_by', sortBy);
 
     const res = await adminFetch(`/api/admin/attendance/export.pdf?${params.toString()}`);
 
@@ -1288,12 +1309,16 @@ function renderAttendanceDailyRow(r, dateStr, isInsideDedicatedTeamGroup = false
           ` : '';
           const addrText = r.checkout_address || (r.checkout_lat != null ? `${Number(r.checkout_lat).toFixed(4)}°, ${Number(r.checkout_lng).toFixed(4)}°` : 'Checkout Recorded');
           const accText = r.checkout_accuracy ? `±${r.checkout_accuracy}m accuracy` : 'Recorded';
+          const distBadgeHtml = r.checkin_checkout_distance_km != null
+            ? `<div style="margin-top: 3px;"><span class="badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 10px; font-family: var(--font-mono); white-space: nowrap;">${Number(r.checkin_checkout_distance_km).toFixed(2)} km from check-in</span></div>`
+            : '';
           return `
             <span class="badge badge-neutral" style="font-size: 10px; margin-bottom: 2px;">Checkout Point</span>
             <div style="font-size: 11px; color: var(--color-text-primary); font-weight: 500; max-width: 210px; white-space: normal; line-height: 1.3;">
               ${escapeHtml(addrText)}
             </div>
             <div style="font-size: 10px; color: var(--color-text-muted); font-family: var(--font-mono);">${escapeHtml(accText)}</div>
+            ${distBadgeHtml}
             ${checkoutPinHtml}
           `;
         })()}
@@ -1921,6 +1946,17 @@ async function openAttendanceDrawer(recordId) {
         }
       } else {
         checkoutLocBlock.style.display = 'none';
+      }
+    }
+
+    const distanceBlock = document.getElementById('drwDistanceBlock');
+    const distanceValueEl = document.getElementById('drwDistanceValue');
+    if (distanceBlock && distanceValueEl) {
+      if (record.checkin_checkout_distance_km != null) {
+        distanceValueEl.textContent = `${Number(record.checkin_checkout_distance_km).toFixed(2)} km`;
+        distanceBlock.style.display = 'flex';
+      } else {
+        distanceBlock.style.display = 'none';
       }
     }
 

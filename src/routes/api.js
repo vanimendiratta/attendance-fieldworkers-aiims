@@ -2594,9 +2594,47 @@ async function getOrganizationHolidaysMap(employerId) {
 }
 
 // ---------------------------------------------------------------------------
+// Check-In to Check-Out Distance (km) & Sorting Helpers (Backend-Authoritative)
+// ---------------------------------------------------------------------------
+function computeDistanceKm(lat1, lng1, lat2, lng2) {
+  if (lat1 == null || lng1 == null || lat2 == null || lng2 == null) return null;
+  if (lat1 === '' || lng1 === '' || lat2 === '' || lng2 === '') return null;
+  const aLat = Number(lat1);
+  const aLng = Number(lng1);
+  const bLat = Number(lat2);
+  const bLng = Number(lng2);
+  if (![aLat, aLng, bLat, bLng].every(Number.isFinite)) return null;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371; // Earth radius in km
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * sinLng * sinLng;
+  const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+  return Number((R * c).toFixed(2));
+}
+
+function sortAttendanceByDistance(rows, sortBy) {
+  if (!Array.isArray(rows)) return rows;
+  const mode = String(sortBy || '').trim().toLowerCase();
+  if (mode !== 'distance_asc' && mode !== 'distance_desc') return rows;
+  const copy = [...rows];
+  copy.sort((a, b) => {
+    const da = a && a.checkin_checkout_distance_km != null ? Number(a.checkin_checkout_distance_km) : null;
+    const db = b && b.checkin_checkout_distance_km != null ? Number(b.checkin_checkout_distance_km) : null;
+    if (da === null && db === null) return 0;
+    if (da === null) return 1;
+    if (db === null) return -1;
+    return mode === 'distance_asc' ? da - db : db - da;
+  });
+  return copy;
+}
+
+// ---------------------------------------------------------------------------
 // Attendance record helper (for admin routes)
 // ---------------------------------------------------------------------------
-async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode, status, state, district, team_id, search, page, limit }) {
+async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode, status, state, district, team_id, search, sort_by, page, limit }) {
   const params = [employerId];
   let sql = `
     SELECT a.*, e.name AS employee_name, e.department, e.designation, e.email,
@@ -2691,9 +2729,11 @@ async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode
     const netH = r.net_working_seconds != null ? (r.net_working_seconds / 3600) : 0;
     r.shift_variance_hours = Number((netH - shiftTargetHours).toFixed(2));
     r.shift_target_hours = shiftTargetHours;
+    r.checkin_checkout_distance_km = computeDistanceKm(r.checkin_lat, r.checkin_lng, r.checkout_lat, r.checkout_lng);
   }
 
-  const finalRows = (status === 'HOLIDAY_DUTY') ? rows.filter(r => r.is_holiday_work) : rows;
+  const filteredRows = (status === 'HOLIDAY_DUTY') ? rows.filter(r => r.is_holiday_work) : rows;
+  const finalRows = sortAttendanceByDistance(filteredRows, sort_by);
 
   const pageNum = parseInt(page, 10);
   const limitNum = parseInt(limit, 10);
@@ -2788,8 +2828,8 @@ function generateAttendanceCsv(records) {
 // ---------------------------------------------------------------------------
 router.get('/admin/attendance', requireAuthenticatedAdmin, async (req, res) => {
   try {
-    const { employee_id, work_mode, status, state, district, team_id, search, page, limit } = req.query;
-    const result = await getFilteredAttendanceRecords({ employerId: req.employerId, employee_id, work_mode, status, state, district, team_id, search, page, limit });
+    const { employee_id, work_mode, status, state, district, team_id, search, sort_by, page, limit } = req.query;
+    const result = await getFilteredAttendanceRecords({ employerId: req.employerId, employee_id, work_mode, status, state, district, team_id, search, sort_by, page, limit });
     const records = Array.isArray(result) ? result : result.records;
     const pagination = (!Array.isArray(result) && result.pagination) ? result.pagination : { total: records.length };
     res.json({
@@ -2817,6 +2857,59 @@ router.get('/admin/attendance/export.csv', requireAuthenticatedAdmin, async (req
     res.setHeader('Cache-Control', 'no-cache');
     res.send(csvData);
   } catch (err) { res.status(500).json({ error: isProductionEnvironment() ? 'An internal server error occurred.' : 'Failed to export attendance CSV' }); }
+});
+
+// ---------------------------------------------------------------------------
+// 12a-pdf. Admin: Export Attendance PDF (registered before /admin/attendance/:id)
+// ---------------------------------------------------------------------------
+router.get('/admin/attendance/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { employee_id, work_mode, status, state, district, team_id, search, sort_by, start_date, end_date } = req.query;
+    const result = await getFilteredAttendanceRecords({
+      employerId: req.employerId, employee_id, work_mode, status, state, district, team_id, search, sort_by
+    });
+    const rows = Array.isArray(result) ? result : (result.records || []);
+    const sortLabel = sort_by === 'distance_asc'
+      ? 'Shortest Distance First'
+      : (sort_by === 'distance_desc' ? 'Longest Distance First' : null);
+
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Verified Attendance Logs Report',
+      subtitle: 'AIIMS CDER | Geolocation & Shift Verification Records',
+      metadata: buildFilterMeta([
+        { label: 'Search', value: search },
+        { label: 'Status', value: status },
+        { label: 'Mode', value: work_mode },
+        { label: 'State', value: state },
+        { label: 'District', value: district },
+        { label: 'Sort', value: sortLabel },
+        { label: 'From', value: start_date },
+        { label: 'To', value: end_date }
+      ]),
+      columns: [
+        { key: 'checkin_server_timestamp', label: 'Date', width: 0.85, format: (r) => formatPdfDate(r.checkin_server_timestamp || r.created_at) },
+        { key: 'employee_id', label: 'Emp ID', width: 0.8 },
+        { key: 'employee_name', label: 'Employee Name', width: 1.5 },
+        { key: 'designation', label: 'Designation', width: 1.0 },
+        { key: 'district', label: 'District / State', width: 1.35, format: (r) => [r.district, r.state].filter(Boolean).join(', ') || '-' },
+        { key: 'work_mode', label: 'Mode', width: 0.75, format: (r) => (r.work_mode === 'TRAVEL' ? 'Travel' : (r.work_mode === 'FIELD_WORK' ? 'Field' : 'Office')) },
+        { key: 'checkin_time', label: 'Check-In', width: 0.8, format: (r) => formatPdfTime(r.checkin_server_timestamp) },
+        { key: 'checkout_time', label: 'Check-Out', width: 0.8, format: (r) => formatPdfTime(r.checkout_server_timestamp) },
+        { key: 'checkin_checkout_distance_km', label: 'Dist (km)', width: 0.7, format: (r) => (r.checkin_checkout_distance_km != null ? `${Number(r.checkin_checkout_distance_km).toFixed(2)} km` : '-') },
+        { key: 'net_working_seconds', label: 'Net Hrs', width: 0.65, format: (r) => (r.net_working_seconds != null ? `${(r.net_working_seconds / 3600).toFixed(2)}h` : '-') },
+        { key: 'checkin_address', label: 'Location / Site', width: 1.85, format: (r) => r.field_site_notes || r.checkin_address || '-' },
+        { key: 'attendance_status', label: 'Status', width: 0.85 }
+      ],
+      rows
+    });
+
+    const dateStr = pdfService.todayDateStr();
+    pdfService.setPdfHeaders(res, `aiims_attendance_${dateStr}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    const isProd = isProductionEnvironment();
+    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -4062,6 +4155,7 @@ router.get('/admin/attendance/:id', requireAuthenticatedAdmin, async (req, res) 
     );
     const record = recordRes.rows[0];
     if (!record) return res.status(404).json({ success: false, error: 'Record not found for this employer.' });
+    record.checkin_checkout_distance_km = computeDistanceKm(record.checkin_lat, record.checkin_lng, record.checkout_lat, record.checkout_lng);
 
     const breaksRes = await query('SELECT * FROM breaks WHERE attendance_id = $1 ORDER BY start_server_timestamp ASC', [record.id]);
     const auditRes  = await query(
@@ -4802,6 +4896,8 @@ router.post('/admin/employees/:id/assign-site', requireAuthenticatedAdmin, async
 
 router.getOrganizationHolidaysMap = getOrganizationHolidaysMap;
 router.generateAttendanceCsv = generateAttendanceCsv;
+router.computeDistanceKm = computeDistanceKm;
+router.sortAttendanceByDistance = sortAttendanceByDistance;
 router.generateIndividualTimesheetCsv = generateIndividualTimesheetCsv;
 
 // ---------------------------------------------------------------------------
@@ -5173,49 +5269,6 @@ router.get('/admin/employees/export.pdf', requireAuthenticatedAdmin, async (req,
 
     const dateStr = pdfService.todayDateStr();
     pdfService.setPdfHeaders(res, `aiims_employees_${dateStr}.pdf`);
-    res.send(pdfBuf);
-  } catch (err) {
-    const isProd = isProductionEnvironment();
-    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
-  }
-});
-
-// 21b. Attendance PDF Export
-router.get('/admin/attendance/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
-  try {
-    const rows = await fetchFilteredAttendance(req.employerId, req.query);
-    const { search, status, work_mode, state, district, start_date, end_date } = req.query;
-
-    const pdfBuf = pdfService.buildTablePdf({
-      title: 'Verified Attendance Logs Report',
-      subtitle: 'AIIMS CDER | Geolocation & Shift Verification Records',
-      metadata: buildFilterMeta([
-        { label: 'Search', value: search },
-        { label: 'Status', value: status },
-        { label: 'Mode', value: work_mode },
-        { label: 'State', value: state },
-        { label: 'District', value: district },
-        { label: 'From', value: start_date },
-        { label: 'To', value: end_date }
-      ]),
-      columns: [
-        { key: 'checkin_server_timestamp', label: 'Date', width: 0.9, format: (r) => formatPdfDate(r.checkin_server_timestamp || r.created_at) },
-        { key: 'employee_id', label: 'Emp ID', width: 0.85 },
-        { key: 'employee_name', label: 'Employee Name', width: 1.55 },
-        { key: 'designation', label: 'Designation', width: 1.05 },
-        { key: 'district', label: 'District / State', width: 1.4, format: (r) => [r.district, r.state].filter(Boolean).join(', ') || '-' },
-        { key: 'work_mode', label: 'Mode', width: 0.85, format: (r) => (r.work_mode === 'TRAVEL' ? 'Travel' : (r.work_mode === 'FIELD_WORK' ? 'Field' : 'Office')) },
-        { key: 'checkin_time', label: 'Check-In', width: 0.85, format: (r) => formatPdfTime(r.checkin_server_timestamp) },
-        { key: 'checkout_time', label: 'Check-Out', width: 0.85, format: (r) => formatPdfTime(r.checkout_server_timestamp) },
-        { key: 'net_working_seconds', label: 'Net Hrs', width: 0.65, format: (r) => (r.net_working_seconds != null ? `${(r.net_working_seconds / 3600).toFixed(2)}h` : '-') },
-        { key: 'checkin_address', label: 'Location / Site', width: 2.0, format: (r) => r.field_site_notes || r.checkin_address || '-' },
-        { key: 'attendance_status', label: 'Status', width: 0.9 }
-      ],
-      rows
-    });
-
-    const dateStr = pdfService.todayDateStr();
-    pdfService.setPdfHeaders(res, `aiims_attendance_${dateStr}.pdf`);
     res.send(pdfBuf);
   } catch (err) {
     const isProd = isProductionEnvironment();
