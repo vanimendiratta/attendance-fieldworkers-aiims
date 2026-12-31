@@ -21,6 +21,7 @@ const geofenceService = require('../services/geofence_service');
 const fieldSiteService = require('../services/field_site_service');
 const hotelVerificationService = require('../services/hotel_verification_service');
 const csvService = require('../services/csv_service');
+const pdfService = require('../services/pdf_service');
 const totpService = require('../services/totp_service');
 const { formatPersonName, normalizeNameFields } = require('../utils/name_format');
 const {
@@ -205,12 +206,12 @@ router.get('/organizations', async (req, res) => {
 router.get('/employees', requireAuthenticatedAdmin, async (req, res) => {
   try {
     const employerId = req.employerId;
-    const { page, limit, search, status } = req.query;
+    const { page, limit, search, status, designation, state, district, start_date, end_date } = req.query;
 
     const params = [employerId];
     let sql = `
       SELECT e.id, e.employer_id, e.name, e.email, e.department, e.designation, e.is_admin, e.is_active,
-             e.team_id, e.state, e.district, COALESCE(t.name, 'Unassigned') AS team_name
+             e.team_id, e.state, e.district, e.created_at, COALESCE(t.name, 'Unassigned') AS team_name
       FROM employees e
       LEFT JOIN teams t ON e.team_id = t.id
       WHERE e.employer_id = $1
@@ -222,10 +223,31 @@ router.get('/employees', requireAuthenticatedAdmin, async (req, res) => {
       sql += ' AND e.is_active = 0';
     }
 
+    if (designation && designation !== 'ALL') {
+      params.push(designation);
+      sql += ` AND LOWER(COALESCE(e.designation, '')) = LOWER($${params.length})`;
+    }
+    if (state && state !== 'ALL') {
+      params.push(state);
+      sql += ` AND LOWER(COALESCE(e.state, '')) = LOWER($${params.length})`;
+    }
+    if (district && district !== 'ALL') {
+      params.push(district);
+      sql += ` AND LOWER(COALESCE(e.district, '')) = LOWER($${params.length})`;
+    }
+    if (start_date) {
+      params.push(start_date);
+      sql += ` AND e.created_at::date >= $${params.length}::date`;
+    }
+    if (end_date) {
+      params.push(end_date);
+      sql += ` AND e.created_at::date <= $${params.length}::date`;
+    }
+
     if (search && typeof search === 'string' && search.trim()) {
       params.push(`%${search.trim().toLowerCase()}%`);
       const n = params.length;
-      sql += ` AND (LOWER(e.name) LIKE $${n} OR LOWER(e.id) LIKE $${n} OR LOWER(e.email) LIKE $${n} OR LOWER(e.department) LIKE $${n})`;
+      sql += ` AND (LOWER(e.name) LIKE $${n} OR LOWER(e.id) LIKE $${n} OR LOWER(e.email) LIKE $${n} OR LOWER(e.department) LIKE $${n} OR LOWER(COALESCE(e.designation, '')) LIKE $${n})`;
     }
 
     // Determine total before pagination
@@ -4778,6 +4800,427 @@ router.get('/admin/audit-logs/export.csv', requireAuthenticatedAdmin, async (req
   } catch (err) {
     const isProd = isProductionEnvironment();
     res.status(500).json({ success: false, error: isProd ? 'Export failed.' : err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 21. Formatted PDF Export Endpoints (Zero-Dependency Vector A4 Landscape)
+// ---------------------------------------------------------------------------
+function formatPdfDate(val) {
+  if (!val) return '-';
+  try {
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return String(val).split('T')[0];
+    return d.toISOString().split('T')[0];
+  } catch (_) {
+    return String(val).split('T')[0];
+  }
+}
+
+function formatPdfTime(val) {
+  if (!val) return '-';
+  try {
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return '-';
+    return d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch (_) {
+    return '-';
+  }
+}
+
+function buildFilterMeta(entries) {
+  return entries.filter((e) => e && e.value && String(e.value).trim() !== '' && String(e.value).toUpperCase() !== 'ALL');
+}
+
+// 21a. Employees PDF Export
+router.get('/admin/employees/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const employerId = req.employerId;
+    const { state, district, designation, team_id, status, search, start_date, end_date } = req.query;
+
+    const params = [employerId];
+    let sql = `
+      SELECT e.id, e.name, e.email, e.phone, e.department, e.designation,
+             e.is_active, e.state, e.district, e.created_at,
+             COALESCE(t.name, 'Unassigned') AS team_name
+      FROM employees e
+      LEFT JOIN teams t ON e.team_id = t.id
+      WHERE e.employer_id = $1
+    `;
+
+    if (designation && designation !== 'ALL') {
+      params.push(designation);
+      sql += ` AND LOWER(COALESCE(e.designation, '')) = LOWER($${params.length})`;
+    }
+    if (state && state !== 'ALL') {
+      params.push(state);
+      sql += ` AND LOWER(COALESCE(e.state, '')) = LOWER($${params.length})`;
+    }
+    if (district && district !== 'ALL') {
+      params.push(district);
+      sql += ` AND LOWER(COALESCE(e.district, '')) = LOWER($${params.length})`;
+    }
+    if (team_id && team_id !== 'ALL') {
+      params.push(team_id);
+      sql += ` AND e.team_id = $${params.length}`;
+    }
+    if (status === 'ACTIVE' || status === 'active') {
+      sql += ` AND e.is_active = 1`;
+    } else if (status === 'INACTIVE' || status === 'inactive') {
+      sql += ` AND e.is_active = 0`;
+    }
+    if (start_date) {
+      params.push(start_date);
+      sql += ` AND e.created_at::date >= $${params.length}::date`;
+    }
+    if (end_date) {
+      params.push(end_date);
+      sql += ` AND e.created_at::date <= $${params.length}::date`;
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      const n = params.length;
+      sql += ` AND (LOWER(e.name) LIKE $${n} OR LOWER(e.email) LIKE $${n} OR LOWER(e.id) LIKE $${n} OR LOWER(COALESCE(e.designation, '')) LIKE $${n})`;
+    }
+
+    sql += ' ORDER BY e.name ASC';
+    const result = await query(sql, params);
+    const rows = result.rows.map(normalizeNameFields);
+
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Organization Employees Directory',
+      subtitle: 'AIIMS CDER | Active Registered Workforce Roster',
+      metadata: buildFilterMeta([
+        { label: 'Search', value: search },
+        { label: 'Designation', value: designation },
+        { label: 'State', value: state },
+        { label: 'District', value: district },
+        { label: 'From', value: start_date },
+        { label: 'To', value: end_date }
+      ]),
+      columns: [
+        { key: 'id', label: 'Emp ID', width: 1.0 },
+        { key: 'name', label: 'Employee Name', width: 1.8 },
+        { key: 'email', label: 'Email', width: 2.1 },
+        { key: 'designation', label: 'Designation', width: 1.4 },
+        { key: 'department', label: 'Dept', width: 0.7 },
+        { key: 'state', label: 'State / UT', width: 1.2 },
+        { key: 'district', label: 'District', width: 1.2 },
+        { key: 'created_at', label: 'Registered', width: 1.0, format: (r) => formatPdfDate(r.created_at) },
+        { key: 'is_active', label: 'Status', width: 0.75, format: (r) => (r.is_active ? 'Active' : 'Inactive') }
+      ],
+      rows
+    });
+
+    const dateStr = pdfService.todayDateStr();
+    pdfService.setPdfHeaders(res, `aiims_employees_${dateStr}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    const isProd = isProductionEnvironment();
+    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21b. Attendance PDF Export
+router.get('/admin/attendance/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const rows = await fetchFilteredAttendance(req.employerId, req.query);
+    const { search, status, work_mode, state, district, start_date, end_date } = req.query;
+
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Verified Attendance Logs Report',
+      subtitle: 'AIIMS CDER | Geolocation & Shift Verification Records',
+      metadata: buildFilterMeta([
+        { label: 'Search', value: search },
+        { label: 'Status', value: status },
+        { label: 'Mode', value: work_mode },
+        { label: 'State', value: state },
+        { label: 'District', value: district },
+        { label: 'From', value: start_date },
+        { label: 'To', value: end_date }
+      ]),
+      columns: [
+        { key: 'checkin_server_timestamp', label: 'Date', width: 0.9, format: (r) => formatPdfDate(r.checkin_server_timestamp || r.created_at) },
+        { key: 'employee_id', label: 'Emp ID', width: 0.85 },
+        { key: 'employee_name', label: 'Employee Name', width: 1.55 },
+        { key: 'designation', label: 'Designation', width: 1.05 },
+        { key: 'district', label: 'District / State', width: 1.4, format: (r) => [r.district, r.state].filter(Boolean).join(', ') || '-' },
+        { key: 'work_mode', label: 'Mode', width: 0.85, format: (r) => (r.work_mode === 'TRAVEL' ? 'Travel' : (r.work_mode === 'FIELD_WORK' ? 'Field' : 'Office')) },
+        { key: 'checkin_time', label: 'Check-In', width: 0.85, format: (r) => formatPdfTime(r.checkin_server_timestamp) },
+        { key: 'checkout_time', label: 'Check-Out', width: 0.85, format: (r) => formatPdfTime(r.checkout_server_timestamp) },
+        { key: 'net_working_seconds', label: 'Net Hrs', width: 0.65, format: (r) => (r.net_working_seconds != null ? `${(r.net_working_seconds / 3600).toFixed(2)}h` : '-') },
+        { key: 'checkin_address', label: 'Location / Site', width: 2.0, format: (r) => r.field_site_notes || r.checkin_address || '-' },
+        { key: 'attendance_status', label: 'Status', width: 0.9 }
+      ],
+      rows
+    });
+
+    const dateStr = pdfService.todayDateStr();
+    pdfService.setPdfHeaders(res, `aiims_attendance_${dateStr}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    const isProd = isProductionEnvironment();
+    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21c. Hotel & Home Stays PDF Export
+router.get('/admin/hotel-stays/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const employerId = req.employerId;
+    const { employee_id, status, search } = req.query;
+
+    const params = [employerId];
+    let sql = `
+      SELECT s.*, e.name AS employee_name, e.department, e.designation, e.phone AS employee_phone,
+             COALESCE(t.name, 'Unassigned') AS team_name
+      FROM employee_hotel_stays s
+      JOIN employees e ON s.employee_id = e.id
+      LEFT JOIN teams t ON e.team_id = t.id
+      WHERE s.employer_id = $1
+    `;
+    if (employee_id && employee_id !== 'ALL') {
+      params.push(employee_id);
+      sql += ` AND s.employee_id = $${params.length}`;
+    }
+    if (status && status !== 'ALL') {
+      params.push(status);
+      sql += ` AND s.stay_status = $${params.length}`;
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      const n = params.length;
+      sql += ` AND (LOWER(e.name) LIKE $${n} OR LOWER(s.hotel_name) LIKE $${n} OR LOWER(s.hotel_address) LIKE $${n} OR LOWER(COALESCE(s.room_number, '')) LIKE $${n})`;
+    }
+    sql += ' ORDER BY s.created_at DESC';
+    const result = await query(sql, params);
+    const rows = result.rows.map((r) => attachStayType(normalizeNameFields(r)));
+
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Hotel & Home Stays Directory',
+      subtitle: 'AIIMS CDER | Field Worker Lodging & Verification Log',
+      metadata: buildFilterMeta([
+        { label: 'Search', value: search },
+        { label: 'Status', value: status }
+      ]),
+      columns: [
+        { key: 'employee_id', label: 'Emp ID', width: 0.85 },
+        { key: 'employee_name', label: 'Employee Name', width: 1.45 },
+        { key: 'stay_type', label: 'Type', width: 0.8, format: (r) => (r.stay_type === 'HOME_STAY' ? 'Home Stay' : 'Hotel Stay') },
+        { key: 'hotel_name', label: 'Hotel / Residence Name', width: 1.85 },
+        { key: 'room_number', label: 'Room', width: 0.65 },
+        { key: 'hotel_phone', label: 'Contact', width: 1.0 },
+        { key: 'hotel_address', label: 'Address', width: 2.2 },
+        { key: 'checkin_date', label: 'Check-In', width: 0.85, format: (r) => formatPdfDate(r.checkin_date) },
+        { key: 'checkout_date', label: 'Check-Out', width: 0.85, format: (r) => formatPdfDate(r.checkout_date) },
+        { key: 'stay_status', label: 'Status', width: 0.75 }
+      ],
+      rows
+    });
+
+    const dateStr = pdfService.todayDateStr();
+    pdfService.setPdfHeaders(res, `aiims_hotel_stays_${dateStr}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    const isProd = isProductionEnvironment();
+    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21d. Individual Timesheet PDF Export
+router.get('/admin/employees/:id/timesheet/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const employerId = req.employerId;
+    const empId = req.params.id;
+    const { start_date, end_date, status } = req.query;
+
+    const empRes = await query(
+      `SELECT e.id, e.name, e.email, e.department, e.designation, e.state, e.district,
+              COALESCE(t.name, 'Unassigned') AS team_name
+       FROM employees e
+       LEFT JOIN teams t ON e.team_id = t.id
+       WHERE e.id = $1 AND e.employer_id = $2`,
+      [empId, employerId]
+    );
+    const employee = empRes.rows[0] ? normalizeNameFields(empRes.rows[0]) : null;
+    if (!employee) return res.status(404).json({ success: false, error: 'Employee not found.' });
+
+    const params = [employerId, empId];
+    let sql = `SELECT * FROM attendance WHERE employer_id = $1 AND employee_id = $2`;
+    if (start_date) {
+      params.push(start_date);
+      sql += ` AND COALESCE(checkin_server_timestamp::date, created_at::date) >= $${params.length}::date`;
+    }
+    if (end_date) {
+      params.push(end_date);
+      sql += ` AND COALESCE(checkin_server_timestamp::date, created_at::date) <= $${params.length}::date`;
+    }
+    if (status && status !== 'ALL') {
+      params.push(status);
+      sql += ` AND attendance_status = $${params.length}`;
+    }
+    sql += ' ORDER BY checkin_server_timestamp DESC NULLS LAST, created_at DESC';
+    const result = await query(sql, params);
+
+    const pdfBuf = pdfService.buildTablePdf({
+      title: `Individual Timesheet - ${employee.name}`,
+      subtitle: `ID: ${employee.id} | ${employee.designation || 'Staff'} | ${employee.department || 'CDER'} | ${[employee.district, employee.state].filter(Boolean).join(', ') || 'All Regions'}`,
+      metadata: buildFilterMeta([
+        { label: 'Status', value: status },
+        { label: 'From', value: start_date },
+        { label: 'To', value: end_date }
+      ]),
+      columns: [
+        { key: 'checkin_server_timestamp', label: 'Date', width: 0.95, format: (r) => formatPdfDate(r.checkin_server_timestamp || r.created_at) },
+        { key: 'work_mode', label: 'Work Mode', width: 0.9, format: (r) => (r.work_mode === 'TRAVEL' ? 'Travel' : (r.work_mode === 'FIELD_WORK' ? 'Field' : 'Office')) },
+        { key: 'in_time', label: 'Check-In', width: 0.9, format: (r) => formatPdfTime(r.checkin_server_timestamp) },
+        { key: 'out_time', label: 'Check-Out', width: 0.9, format: (r) => formatPdfTime(r.checkout_server_timestamp) },
+        { key: 'break_seconds', label: 'Break', width: 0.65, format: (r) => (r.break_seconds ? `${Math.round(r.break_seconds / 60)}m` : '0m') },
+        { key: 'net_working_seconds', label: 'Net Hrs', width: 0.75, format: (r) => (r.net_working_seconds != null ? `${(r.net_working_seconds / 3600).toFixed(2)}h` : '-') },
+        { key: 'checkin_address', label: 'Location / Site Notes', width: 2.5, format: (r) => r.field_site_notes || r.checkin_address || '-' },
+        { key: 'attendance_status', label: 'Status', width: 1.0 }
+      ],
+      rows: result.rows
+    });
+
+    const dateStr = pdfService.todayDateStr();
+    pdfService.setPdfHeaders(res, `timesheet_${employee.id}_${dateStr}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    const isProd = isProductionEnvironment();
+    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21e. Leaves PDF Export
+router.get('/admin/leaves/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const employerId = req.employerId;
+    const { date, employee_id, status, search } = req.query;
+    const params = [employerId];
+    let sql = `
+      SELECT l.*, e.name AS employee_name, e.department, e.designation, e.state, e.district
+      FROM employee_leaves l
+      JOIN employees e ON l.employee_id = e.id
+      WHERE l.employer_id = $1
+    `;
+    if (date) { params.push(date); sql += ` AND l.leave_date = $${params.length}`; }
+    if (employee_id && employee_id !== 'ALL') { params.push(employee_id); sql += ` AND l.employee_id = $${params.length}`; }
+    if (status && status !== 'ALL') { params.push(status); sql += ` AND l.status = $${params.length}`; }
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      const n = params.length;
+      sql += ` AND (LOWER(e.name) LIKE $${n} OR LOWER(l.employee_id) LIKE $${n})`;
+    }
+    sql += ' ORDER BY l.leave_date DESC, e.name ASC';
+    const result = await query(sql, params);
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Leaves & Absences Report',
+      metadata: buildFilterMeta([{ label: 'Date', value: date }, { label: 'Status', value: status }, { label: 'Search', value: search }]),
+      columns: [
+        { key: 'leave_date', label: 'Date', width: 1.0, format: (r) => formatPdfDate(r.leave_date) },
+        { key: 'employee_id', label: 'Emp ID', width: 0.9 },
+        { key: 'employee_name', label: 'Employee', width: 1.8 },
+        { key: 'designation', label: 'Designation', width: 1.2 },
+        { key: 'leave_type', label: 'Type', width: 1.3 },
+        { key: 'status', label: 'Status', width: 0.9 },
+        { key: 'reason', label: 'Reason', width: 2.0 }
+      ],
+      rows: result.rows.map(normalizeNameFields)
+    });
+    pdfService.setPdfHeaders(res, `aiims_leaves_${pdfService.todayDateStr()}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21f. Teams PDF Export
+router.get('/teams/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { state, district } = req.query;
+    const teams = await teamService.listTeams(req.employerId, state, district);
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Teams & Regional Districts Report',
+      metadata: buildFilterMeta([{ label: 'State', value: state }, { label: 'District', value: district }]),
+      columns: [
+        { key: 'id', label: 'Team ID', width: 1.0 },
+        { key: 'name', label: 'Team Name', width: 2.0 },
+        { key: 'state', label: 'State / UT', width: 1.4 },
+        { key: 'district', label: 'District', width: 1.4 },
+        { key: 'member_count', label: 'Members', width: 0.8 }
+      ],
+      rows: teams
+    });
+    pdfService.setPdfHeaders(res, `aiims_teams_${pdfService.todayDateStr()}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21g. Geofences PDF Export
+router.get('/admin/geofences/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { geofence_type } = req.query;
+    const filters = {};
+    if (geofence_type && geofence_type !== 'ALL') filters.geofenceType = geofence_type;
+    const geofences = await geofenceService.listGeofences(req.employerId, filters);
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Authorized Geofences Configuration',
+      metadata: buildFilterMeta([{ label: 'Type', value: geofence_type }]),
+      columns: [
+        { key: 'name', label: 'Site Name', width: 2.0 },
+        { key: 'geofence_type', label: 'Type', width: 1.1 },
+        { key: 'latitude', label: 'Latitude', width: 1.0 },
+        { key: 'longitude', label: 'Longitude', width: 1.0 },
+        { key: 'radius_meters', label: 'Radius (m)', width: 0.9 },
+        { key: 'is_active', label: 'Status', width: 0.8, format: (r) => (r.is_active ? 'Active' : 'Inactive') }
+      ],
+      rows: geofences
+    });
+    pdfService.setPdfHeaders(res, `aiims_geofences_${pdfService.todayDateStr()}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'PDF export failed.' : err.message });
+  }
+});
+
+// 21h. Audit Logs PDF Export
+router.get('/admin/audit-logs/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { event_type, employee_id, limit: limitParam } = req.query;
+    const limit = Math.min(2000, Math.max(1, parseInt(limitParam || '500', 10)));
+    const params = [req.employerId];
+    let sql = `
+      SELECT l.timestamp, l.event_type, l.employee_id, l.action, l.status, l.client_ip,
+             e.name AS employee_name
+      FROM audit_logs l
+      LEFT JOIN employees e ON l.employee_id = e.id
+      WHERE l.employer_id = $1
+    `;
+    if (event_type && event_type !== 'ALL') { params.push(event_type); sql += ` AND l.event_type = $${params.length}`; }
+    if (employee_id && employee_id !== 'ALL') { params.push(employee_id); sql += ` AND l.employee_id = $${params.length}`; }
+    params.push(limit);
+    sql += ` ORDER BY l.timestamp DESC LIMIT $${params.length}`;
+    const result = await query(sql, params);
+    const pdfBuf = pdfService.buildTablePdf({
+      title: 'Security Audit Logs Report',
+      metadata: buildFilterMeta([{ label: 'Event', value: event_type }, { label: 'Employee', value: employee_id }]),
+      columns: [
+        { key: 'timestamp', label: 'Timestamp', width: 1.5, format: (r) => `${formatPdfDate(r.timestamp)} ${formatPdfTime(r.timestamp)}` },
+        { key: 'event_type', label: 'Event Type', width: 1.8 },
+        { key: 'employee_name', label: 'Employee', width: 1.5, format: (r) => r.employee_name || r.employee_id || 'System' },
+        { key: 'action', label: 'Action', width: 1.4 },
+        { key: 'status', label: 'Status', width: 0.85 },
+        { key: 'client_ip', label: 'Client IP', width: 1.2 }
+      ],
+      rows: result.rows.map(normalizeNameFields)
+    });
+    pdfService.setPdfHeaders(res, `aiims_audit_logs_${pdfService.todayDateStr()}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    res.status(500).json({ success: false, error: isProductionEnvironment() ? 'PDF export failed.' : err.message });
   }
 });
 

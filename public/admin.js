@@ -740,7 +740,7 @@ async function handleExportAttendanceCsv() {
     if (district !== 'ALL') params.set('district', district);
     if (team !== 'ALL') params.set('team_id', team);
 
-    const res = await adminFetch(`/api/admin/attendance/export.csv?${params.toString()}`);
+    const res = await adminFetch(`/api/admin/attendance/export.pdf?${params.toString()}`);
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -753,7 +753,7 @@ async function handleExportAttendanceCsv() {
     a.href = downloadUrl;
 
     const contentDisposition = res.headers.get('Content-Disposition');
-    let filename = 'aiims_attendance_export.csv';
+    let filename = 'aiims_attendance_export.pdf';
     if (contentDisposition) {
       const match = contentDisposition.match(/filename="?([^"]+)"?/);
       if (match && match[1]) filename = match[1];
@@ -766,8 +766,8 @@ async function handleExportAttendanceCsv() {
     window.URL.revokeObjectURL(downloadUrl);
 
   } catch (err) {
-    console.error('Export CSV error:', err);
-    alert('Failed to export CSV: ' + err.message);
+    console.error('Export PDF error:', err);
+    alert('Failed to export PDF: ' + err.message);
   } finally {
     btnExport.disabled = false;
     btnExport.innerHTML = originalContent;
@@ -810,8 +810,8 @@ async function downloadAdminCsv(url, defaultFilename, btnElement) {
     document.body.removeChild(a);
     window.URL.revokeObjectURL(downloadUrl);
   } catch (err) {
-    console.error(`Export CSV error (${defaultFilename}):`, err);
-    alert('Failed to export CSV: ' + err.message);
+    console.error(`Export PDF error (${defaultFilename}):`, err);
+    alert('Failed to export PDF: ' + err.message);
   } finally {
     if (btnElement) {
       btnElement.disabled = false;
@@ -822,7 +822,20 @@ async function downloadAdminCsv(url, defaultFilename, btnElement) {
 
 async function handleExportEmployeesCsv() {
   const btn = document.getElementById('btnExportEmployeesCsv');
-  await downloadAdminCsv('/api/admin/employees/export.csv', 'aiims_employees_export.csv', btn);
+  const params = new URLSearchParams();
+  const search = (document.getElementById('empFilterSearch')?.value || '').trim();
+  const designation = document.getElementById('empFilterDesignation')?.value || 'ALL';
+  const state = document.getElementById('empFilterState')?.value || 'ALL';
+  const district = document.getElementById('empFilterDistrict')?.value || 'ALL';
+  const startDate = document.getElementById('empFilterStartDate')?.value || '';
+  const endDate = document.getElementById('empFilterEndDate')?.value || '';
+  if (search) params.set('search', search);
+  if (designation !== 'ALL') params.set('designation', designation);
+  if (state !== 'ALL') params.set('state', state);
+  if (district !== 'ALL') params.set('district', district);
+  if (startDate) params.set('start_date', startDate);
+  if (endDate) params.set('end_date', endDate);
+  await downloadAdminCsv(`/api/admin/employees/export.pdf?${params.toString()}`, 'aiims_employees_export.pdf', btn);
 }
 
 async function handleExportHotelStaysCsv() {
@@ -832,7 +845,7 @@ async function handleExportHotelStaysCsv() {
   const params = new URLSearchParams();
   if (status !== 'ALL') params.set('status', status);
   if (search) params.set('search', search);
-  await downloadAdminCsv(`/api/admin/hotel-stays/export.csv?${params.toString()}`, 'aiims_hotel_stays_export.csv', btn);
+  await downloadAdminCsv(`/api/admin/hotel-stays/export.pdf?${params.toString()}`, 'aiims_hotel_stays_export.pdf', btn);
 }
 
 async function handleExportLeavesCsv() {
@@ -842,12 +855,12 @@ async function handleExportLeavesCsv() {
   const params = new URLSearchParams();
   if (date) params.set('date', date);
   if (territory !== 'ALL') params.set('team_id', territory);
-  await downloadAdminCsv(`/api/admin/leaves/export.csv?${params.toString()}`, 'aiims_leaves_export.csv', btn);
+  await downloadAdminCsv(`/api/admin/leaves/export.pdf?${params.toString()}`, 'aiims_leaves_export.pdf', btn);
 }
 
 async function handleExportAuditLogsCsv() {
   const btn = document.getElementById('btnExportAuditLogsCsv');
-  await downloadAdminCsv('/api/admin/audit-logs/export.csv', 'aiims_audit_logs_export.csv', btn);
+  await downloadAdminCsv('/api/admin/audit-logs/export.pdf', 'aiims_audit_logs_export.pdf', btn);
 }
 
 async function handleExportTeamsCsv() {
@@ -857,7 +870,7 @@ async function handleExportTeamsCsv() {
   const params = new URLSearchParams();
   if (state !== 'ALL') params.set('state', state);
   if (district !== 'ALL') params.set('district', district);
-  await downloadAdminCsv(`/api/teams/export.csv?${params.toString()}`, 'aiims_teams_export.csv', btn);
+  await downloadAdminCsv(`/api/teams/export.pdf?${params.toString()}`, 'aiims_teams_export.pdf', btn);
 }
 
 async function handleExportGeofencesCsv() {
@@ -866,7 +879,7 @@ async function handleExportGeofencesCsv() {
   const gfType = activeBtn ? (activeBtn.getAttribute('data-filter') || 'ALL') : 'ALL';
   const params = new URLSearchParams();
   if (gfType !== 'ALL') params.set('geofence_type', gfType);
-  await downloadAdminCsv(`/api/admin/geofences/export.csv?${params.toString()}`, 'aiims_geofences_export.csv', btn);
+  await downloadAdminCsv(`/api/admin/geofences/export.pdf?${params.toString()}`, 'aiims_geofences_export.pdf', btn);
 }
 
 /**
@@ -2041,20 +2054,118 @@ function escapeHtml(str) {
 /**
  * Load Employees Directory
  */
-async function loadEmployees() {
-  if (!currentEmployerSession) return;
+let cachedEmployeesList = [];
+let empFiltersInitialized = false;
 
-  try {
-    const res = await adminFetch(`/api/employees?employer_id=${currentEmployerSession.employer_id}`);
-    const data = await res.json();
-    if (!data.success) return;
+function initEmployeeFilterListeners() {
+  if (empFiltersInitialized) return;
+  empFiltersInitialized = true;
+  const searchEl = document.getElementById('empFilterSearch');
+  const desigEl = document.getElementById('empFilterDesignation');
+  const stateEl = document.getElementById('empFilterState');
+  const distEl = document.getElementById('empFilterDistrict');
+  const startEl = document.getElementById('empFilterStartDate');
+  const endEl = document.getElementById('empFilterEndDate');
+  const resetBtn = document.getElementById('btnResetEmpFilters');
 
-    const tbody = document.getElementById('employeesTableBody');
-    if (!data.employees || data.employees.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--color-text-muted); padding: 32px;">No employees registered yet. Use "+ Add Employee" or have employees register via the portal.</td></tr>';
-      return;
+  if (searchEl) searchEl.addEventListener('input', applyEmployeeFilters);
+  if (desigEl) desigEl.addEventListener('change', applyEmployeeFilters);
+  if (stateEl) {
+    stateEl.addEventListener('change', () => {
+      populateEmployeeDistrictOptions(stateEl.value);
+      applyEmployeeFilters();
+    });
+  }
+  if (distEl) distEl.addEventListener('change', applyEmployeeFilters);
+  if (startEl) startEl.addEventListener('change', applyEmployeeFilters);
+  if (endEl) endEl.addEventListener('change', applyEmployeeFilters);
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      if (searchEl) searchEl.value = '';
+      if (desigEl) desigEl.value = 'ALL';
+      if (stateEl) stateEl.value = 'ALL';
+      populateEmployeeDistrictOptions('ALL');
+      if (startEl) startEl.value = '';
+      if (endEl) endEl.value = '';
+      applyEmployeeFilters();
+    });
+  }
+}
+
+function populateEmployeeFilterOptions(employees) {
+  const desigEl = document.getElementById('empFilterDesignation');
+  const stateEl = document.getElementById('empFilterState');
+
+  if (desigEl) {
+    const prev = desigEl.value || 'ALL';
+    const desigs = Array.from(new Set(employees.map(e => String(e.designation || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    desigEl.innerHTML = `<option value="ALL">All Designations</option>` + desigs.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+    if (desigs.includes(prev)) desigEl.value = prev;
+  }
+
+  if (stateEl) {
+    const prev = stateEl.value || 'ALL';
+    const states = Array.from(new Set(employees.map(e => String(e.state || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    stateEl.innerHTML = `<option value="ALL">All States / UTs</option>` + states.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+    if (states.includes(prev)) stateEl.value = prev;
+    populateEmployeeDistrictOptions(stateEl.value || 'ALL');
+  }
+}
+
+function populateEmployeeDistrictOptions(selectedState) {
+  const distEl = document.getElementById('empFilterDistrict');
+  if (!distEl) return;
+  const prev = distEl.value || 'ALL';
+  const filtered = (!selectedState || selectedState === 'ALL')
+    ? cachedEmployeesList
+    : cachedEmployeesList.filter(e => String(e.state || '').trim().toLowerCase() === selectedState.toLowerCase());
+  const districts = Array.from(new Set(filtered.map(e => String(e.district || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  distEl.innerHTML = `<option value="ALL">All Districts</option>` + districts.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+  distEl.disabled = districts.length === 0;
+  if (districts.includes(prev)) distEl.value = prev;
+}
+
+function applyEmployeeFilters() {
+  const search = (document.getElementById('empFilterSearch')?.value || '').trim().toLowerCase();
+  const desig = document.getElementById('empFilterDesignation')?.value || 'ALL';
+  const state = document.getElementById('empFilterState')?.value || 'ALL';
+  const dist = document.getElementById('empFilterDistrict')?.value || 'ALL';
+  const startDate = document.getElementById('empFilterStartDate')?.value || '';
+  const endDate = document.getElementById('empFilterEndDate')?.value || '';
+
+  const filtered = cachedEmployeesList.filter(e => {
+    if (search) {
+      const hay = `${e.name || ''} ${e.email || ''} ${e.id || ''} ${e.department || ''} ${e.designation || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
     }
-    tbody.innerHTML = data.employees.map(e => `
+    if (desig !== 'ALL' && String(e.designation || '').trim().toLowerCase() !== desig.toLowerCase()) return false;
+    if (state !== 'ALL' && String(e.state || '').trim().toLowerCase() !== state.toLowerCase()) return false;
+    if (dist !== 'ALL' && String(e.district || '').trim().toLowerCase() !== dist.toLowerCase()) return false;
+    if (startDate || endDate) {
+      const regDate = e.created_at ? String(e.created_at).split('T')[0] : '';
+      if (startDate && (!regDate || regDate < startDate)) return false;
+      if (endDate && (!regDate || regDate > endDate)) return false;
+    }
+    return true;
+  });
+
+  renderEmployeesTable(filtered);
+  const countLabel = document.getElementById('employeesCountLabel');
+  if (countLabel) {
+    countLabel.textContent = filtered.length === cachedEmployeesList.length
+      ? `Showing all ${cachedEmployeesList.length} employees`
+      : `Showing ${filtered.length} of ${cachedEmployeesList.length} employees`;
+  }
+}
+
+function renderEmployeesTable(employees) {
+  const tbody = document.getElementById('employeesTableBody');
+  if (!tbody) return;
+  if (!employees || employees.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--color-text-muted); padding: 32px;">No employees match the selected filters.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = employees.map(e => `
       <tr id="emp-row-${escapeHtml(e.id)}">
         <td>
           <div class="table-user-cell">
@@ -2083,6 +2194,20 @@ async function loadEmployees() {
         </td>
       </tr>
     `).join('');
+}
+
+async function loadEmployees() {
+  if (!currentEmployerSession) return;
+  initEmployeeFilterListeners();
+
+  try {
+    const res = await adminFetch(`/api/employees?employer_id=${currentEmployerSession.employer_id}`);
+    const data = await res.json();
+    if (!data.success) return;
+
+    cachedEmployeesList = data.employees || [];
+    populateEmployeeFilterOptions(cachedEmployeesList);
+    applyEmployeeFilters();
   } catch (err) {
     console.error('Error loading employees:', err);
   }
@@ -3416,7 +3541,7 @@ async function exportPersonTimesheetCsv(empId) {
   if (startDate) params.set('start_date', startDate);
   if (endDate) params.set('end_date', endDate);
 
-  await downloadAdminCsv(`/api/admin/employees/${encodeURIComponent(empId)}/timesheet/export.csv?${params.toString()}`, `timesheet_${empId}.csv`, btn);
+  await downloadAdminCsv(`/api/admin/employees/${encodeURIComponent(empId)}/timesheet/export.pdf?${params.toString()}`, `timesheet_${empId}.pdf`, btn);
 }
 
 window.exportPersonTimesheetCsv = exportPersonTimesheetCsv;
