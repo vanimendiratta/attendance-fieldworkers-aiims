@@ -292,10 +292,11 @@ async function ensureSchema() {
         `UPDATE teams SET state = 'Delhi' WHERE state IS NOT NULL AND (state ILIKE '%delhi%' OR state ILIKE '%nct%' OR state = 'DL')`,
         `UPDATE external_sync_records SET state = 'Delhi' WHERE state ILIKE '%delhi%' OR state ILIKE '%nct%' OR state = 'DL'`,
 
-        // 10. Sessions Single Active User Index
+        // 10. Sessions Single Active User Index (employees remain strictly single-session; admins allow up to 5 concurrent sessions)
+        `DROP INDEX IF EXISTS idx_sessions_single_active_user`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_single_active_user
          ON sessions (user_id, session_type)
-         WHERE is_revoked = 0`,
+         WHERE is_revoked = 0 AND session_type = 'employee'`,
 
         // 11. Sessions Revocation Reason (distinguish logout vs inactivity)
         `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS revocation_reason VARCHAR(64) DEFAULT NULL`,

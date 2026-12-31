@@ -28,6 +28,11 @@ async function executeQuery(sql, params) {
  */
 
 const INACTIVITY_TIMEOUT_MS = parseInt(process.env.SESSION_INACTIVITY_TIMEOUT_MS, 10) || (30 * 60 * 1000); // 30 minutes
+const MAX_ADMIN_CONCURRENT_SESSIONS = Math.max(1, parseInt(process.env.MAX_ADMIN_CONCURRENT_SESSIONS, 10) || 5);
+
+function getMaxConcurrentSessions(sessionType) {
+  return sessionType === 'admin' ? MAX_ADMIN_CONCURRENT_SESSIONS : 1;
+}
 
 // Absolute maximum session ceilings (optional cap, inactivity governs active usage)
 const DEFAULT_EMPLOYEE_TTL_HOURS = 24 * 90; // 90 days absolute maximum
@@ -77,22 +82,44 @@ try {
   throw err;
 }
 
-// After cleanup, check for any still‑active session (not revoked, not expired, recent activity)
+// After cleanup, enforce max concurrent active sessions (1 for employee, up to 5 for admin)
+const maxConcurrent = getMaxConcurrentSessions(sessionType);
 try {
-  const result = await executeQuery(
-    `SELECT 1 FROM sessions
-       WHERE user_id = $1 AND session_type = $2
-         AND is_revoked = 0
-         AND expires_at > $3
-         AND last_activity > $4
-       LIMIT 1`,
-    [userId, sessionType, now.toISOString(), new Date(now.getTime() - INACTIVITY_TIMEOUT_MS).toISOString()]
-  );
-  if (result && result.rowCount && result.rowCount > 0) {
-    const activeErr = new Error('This account is already logged in on another device. Please log out from that device before logging in here.');
-    activeErr.code = 'ACTIVE_SESSION_EXISTS';
-    activeErr.status = 409;
-    throw activeErr;
+  const activeCutoff = new Date(now.getTime() - INACTIVITY_TIMEOUT_MS).toISOString();
+  if (maxConcurrent <= 1) {
+    const result = await executeQuery(
+      `SELECT 1 FROM sessions
+         WHERE user_id = $1 AND session_type = $2
+           AND is_revoked = 0
+           AND expires_at > $3
+           AND last_activity > $4
+         LIMIT 1`,
+      [userId, sessionType, now.toISOString(), activeCutoff]
+    );
+    if (result && result.rowCount && result.rowCount > 0) {
+      const activeErr = new Error('This account is already logged in on another device. Please log out from that device before logging in here.');
+      activeErr.code = 'ACTIVE_SESSION_EXISTS';
+      activeErr.status = 409;
+      throw activeErr;
+    }
+  } else {
+    const result = await executeQuery(
+      `SELECT id FROM sessions
+         WHERE user_id = $1 AND session_type = $2
+           AND is_revoked = 0
+           AND expires_at > $3
+           AND last_activity > $4`,
+      [userId, sessionType, now.toISOString(), activeCutoff]
+    );
+    const activeCount = result && Array.isArray(result.rows)
+      ? result.rows.length
+      : (result && result.rowCount ? result.rowCount : 0);
+    if (activeCount >= maxConcurrent) {
+      const activeErr = new Error(`Maximum concurrent administrator sessions (${maxConcurrent}) reached. Please log out from another device before logging in here.`);
+      activeErr.code = 'ACTIVE_SESSION_EXISTS';
+      activeErr.status = 409;
+      throw activeErr;
+    }
   }
 } catch (err) {
   if (err.code === 'ACTIVE_SESSION_EXISTS') {
@@ -365,44 +392,8 @@ function isSameDeviceSession(existingSession, { clientIp = '', userAgent = '', p
   return Boolean(reqIp && existingIp && reqIp === existingIp);
 }
 
-/**
- * Acquire a single active session for an already-authenticated login.
- * Replaces an existing session from the SAME browser/device (e.g. tab close or cookie loss)
- * while still rejecting concurrent logins from any DIFFERENT device with 409 ACTIVE_SESSION_EXISTS.
- */
-async function acquireSessionForLogin({
-  sessionType, userId, employerId,
-  clientIp = '127.0.0.1', userAgent = 'Unknown',
-  presentedTokens = [],
-  currentTime = null
-}) {
-  const existing = await getActiveSessionForUser(userId, sessionType, currentTime);
-  if (existing) {
-    const sameDevice = isSameDeviceSession(existing, { clientIp, userAgent, presentedTokens });
-    if (!sameDevice) {
-      const errMsg = sessionType === 'admin'
-        ? 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
-        : 'This account is already logged in on another device. Please log out from that device before logging in here.';
-      const activeErr = new Error(errMsg);
-      activeErr.code = 'ACTIVE_SESSION_EXISTS';
-      activeErr.status = 409;
-      throw activeErr;
-    }
-    await revokeSession(existing.id, 'SAME_DEVICE_RELOGIN');
-  }
-
-  return createSession({
-    sessionType,
-    userId,
-    employerId,
-    clientIp: normalizeClientIp(clientIp) || clientIp,
-    userAgent,
-    currentTime
-  });
-}
-
-async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null) {
-  if (!userId || !sessionType) return null;
+async function getActiveSessionsForUser(userId, sessionType, optionsOrNow = null) {
+  if (!userId || !sessionType) return [];
   let parsedDate;
   if (optionsOrNow && typeof optionsOrNow === 'object' && !(optionsOrNow instanceof Date)) {
     parsedDate = optionsOrNow.currentTime ? new Date(optionsOrNow.currentTime) : new Date();
@@ -420,30 +411,74 @@ async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null)
           AND session_type = $2
           AND is_revoked = 0
           AND expires_at > $3
-        ORDER BY last_activity DESC
-        LIMIT 1`,
+        ORDER BY last_activity DESC`,
       [userId, sessionType, new Date(nowTime).toISOString()]
     );
-    if (!result || !result.rows || result.rows.length === 0) return null;
+    if (!result || !result.rows || result.rows.length === 0) return [];
 
-    const row = result.rows[0];
-    const lastActivityTime = new Date(row.last_activity).getTime();
-    const elapsed = nowTime - lastActivityTime;
-
-    // Must also pass the inactivity check — an expired-by-inactivity but not-yet-revoked
-    // session should not block a new login.
-    if (elapsed >= INACTIVITY_TIMEOUT_MS) {
-      // Mark it revoked opportunistically (best effort)
-      await revokeSession(row.id).catch(() => {});
-      return null;
+    const active = [];
+    for (const row of result.rows) {
+      const lastActivityTime = new Date(row.last_activity).getTime();
+      const elapsed = nowTime - lastActivityTime;
+      if (elapsed >= INACTIVITY_TIMEOUT_MS) {
+        await revokeSession(row.id, 'INACTIVITY').catch(() => {});
+        continue;
+      }
+      active.push(row);
     }
-
-    return row;
+    return active;
   } catch (err) {
-    // Fail open on lookup error: do not block login if the session check itself fails.
-    console.error('[SESSION_SERVICE] getActiveSessionForUser lookup error (failing open):', err.message);
-    return null;
+    console.error('[SESSION_SERVICE] getActiveSessionsForUser lookup error (failing open):', err.message);
+    return [];
   }
+}
+
+/**
+ * Acquire a session for an already-authenticated login.
+ * - Employees: max 1 concurrent active session (same-device re-login replaces stale session).
+ * - Administrators: up to MAX_ADMIN_CONCURRENT_SESSIONS (default 5) concurrent active sessions;
+ *   same-device re-login replaces that device's stale session without consuming an extra slot.
+ */
+async function acquireSessionForLogin({
+  sessionType, userId, employerId,
+  clientIp = '127.0.0.1', userAgent = 'Unknown',
+  presentedTokens = [],
+  currentTime = null
+}) {
+  const maxConcurrent = getMaxConcurrentSessions(sessionType);
+  const activeSessions = await getActiveSessionsForUser(userId, sessionType, currentTime);
+
+  const sameDeviceSessions = activeSessions.filter((s) =>
+    isSameDeviceSession(s, { clientIp, userAgent, presentedTokens })
+  );
+
+  if (sameDeviceSessions.length > 0) {
+    for (const stale of sameDeviceSessions) {
+      await revokeSession(stale.id, 'SAME_DEVICE_RELOGIN');
+    }
+  } else if (activeSessions.length >= maxConcurrent) {
+    const errMsg = sessionType === 'admin'
+      ? `Maximum concurrent administrator sessions (${maxConcurrent}) reached. Please log out from another device before logging in here.`
+      : 'This account is already logged in on another device. Please log out from that device before logging in here.';
+    const activeErr = new Error(errMsg);
+    activeErr.code = 'ACTIVE_SESSION_EXISTS';
+    activeErr.status = 409;
+    throw activeErr;
+  }
+
+  return createSession({
+    sessionType,
+    userId,
+    employerId,
+    clientIp: normalizeClientIp(clientIp) || clientIp,
+    userAgent,
+    currentTime
+  });
+}
+
+async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null) {
+  const active = await getActiveSessionsForUser(userId, sessionType, optionsOrNow);
+  return active.length > 0 ? active[0] : null;
 }
 
 module.exports = {
@@ -451,6 +486,8 @@ module.exports = {
   acquireSessionForLogin,
   isSameDeviceSession,
   normalizeClientIp,
+  getMaxConcurrentSessions,
+  getActiveSessionsForUser,
   getSession,
   verifySessionState,
   lookupSession,
@@ -460,6 +497,7 @@ module.exports = {
   getActiveSessionForUser,
   setQueryProvider,
   INACTIVITY_TIMEOUT_MS,
+  MAX_ADMIN_CONCURRENT_SESSIONS,
   DEFAULT_EMPLOYEE_TTL_HOURS,
   DEFAULT_ADMIN_TTL_HOURS
 };
