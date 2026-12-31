@@ -1351,9 +1351,70 @@ function renderAttendanceDailyRow(r, dateStr, isInsideDedicatedTeamGroup = false
 }
 
 /**
+ * Per-Table Pagination & Scroll Helpers for Attendance Tables
+ */
+const attendanceTablePageMap = new Map();
+let attendanceRowsPerPage = 10;
+let lastFilteredAttendanceRecords = [];
+
+function paginateAttendanceRows(tableKey, rows) {
+  const total = Array.isArray(rows) ? rows.length : 0;
+  const pageSize = Math.max(5, Number(attendanceRowsPerPage) || 10);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const rawPage = Number(attendanceTablePageMap.get(tableKey) || 1);
+  const currentPage = Math.min(Math.max(1, rawPage), totalPages);
+  attendanceTablePageMap.set(tableKey, currentPage);
+
+  const startIdx = (currentPage - 1) * pageSize;
+  const endIdx = Math.min(total, startIdx + pageSize);
+  const pageRows = rows.slice(startIdx, endIdx);
+
+  const safeKey = String(tableKey).replace(/'/g, "\\'");
+  const controlsHtml = `
+    <div class="table-pagination-bar">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span>Showing <strong>${total === 0 ? 0 : startIdx + 1}&ndash;${endIdx}</strong> of <strong>${total}</strong> record${total === 1 ? '' : 's'}</span>
+        <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--color-text-tertiary);">
+          <span>Rows:</span>
+          <select class="form-select" style="width: 68px; padding: 3px 6px; font-size: 11px;" onchange="changeAttendanceRowsPerPage(this.value)">
+            ${[10, 20, 50, 100].map(sz => `<option value="${sz}" ${sz === pageSize ? 'selected' : ''}>${sz}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div class="table-pagination-controls">
+        <button type="button" class="btn btn-secondary btn-sm" style="padding: 3px 10px; font-size: 11px;" ${currentPage <= 1 ? 'disabled' : ''} onclick="changeAttendanceTablePage('${safeKey}', ${currentPage - 1})">Previous</button>
+        <span style="padding: 0 6px; font-weight: 600; color: var(--color-text-primary);">Page ${currentPage} of ${totalPages}</span>
+        <button type="button" class="btn btn-secondary btn-sm" style="padding: 3px 10px; font-size: 11px;" ${currentPage >= totalPages ? 'disabled' : ''} onclick="changeAttendanceTablePage('${safeKey}', ${currentPage + 1})">Next</button>
+      </div>
+    </div>
+  `;
+
+  return { pageRows, controlsHtml };
+}
+
+window.changeAttendanceTablePage = function(tableKey, nextPage) {
+  attendanceTablePageMap.set(tableKey, Math.max(1, Number(nextPage) || 1));
+  if (lastFilteredAttendanceRecords.length > 0) {
+    renderDailyAttendanceTables(lastFilteredAttendanceRecords);
+  }
+};
+
+window.changeAttendanceRowsPerPage = function(newSize) {
+  const parsed = parseInt(newSize, 10);
+  if ([10, 20, 50, 100].includes(parsed)) {
+    attendanceRowsPerPage = parsed;
+    attendanceTablePageMap.clear();
+    if (lastFilteredAttendanceRecords.length > 0) {
+      renderDailyAttendanceTables(lastFilteredAttendanceRecords);
+    }
+  }
+};
+
+/**
  * Render Day-by-Day Attendance Tables (Table 1: 16 Sept, Table 2: 17 Sept, etc.)
  */
 function renderDailyAttendanceTables(records) {
+  lastFilteredAttendanceRecords = Array.isArray(records) ? records : [];
   const container = document.getElementById('attendanceDailyTablesContainer');
   if (!container) return;
 
@@ -1500,7 +1561,9 @@ function renderDailyAttendanceTables(records) {
         const tSec = tCompleted.reduce((acc, r) => acc + (Number(r.net_working_seconds) || 0), 0);
         const tHrs = tSec / 3600;
         const tAvgHrs = tCompleted.length > 0 ? (tHrs / tCompleted.length) : 0;
-        const tRowsHtml = tGroup.records.map(r => renderAttendanceDailyRow(r, dateStr, true)).join('');
+        const teamKey = `day_${dateStr}_team_${String(tGroup.teamId || tGroup.teamName).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const teamPaged = paginateAttendanceRows(teamKey, tGroup.records);
+        const tRowsHtml = teamPaged.pageRows.map(r => renderAttendanceDailyRow(r, dateStr, true)).join('');
 
         return `
           <div class="team-attendance-group dedicated-team" style="margin-top: 14px;">
@@ -1533,7 +1596,7 @@ function renderDailyAttendanceTables(records) {
                 </span>
               </div>
             </div>
-            <div class="table-responsive-wrap">
+            <div class="table-responsive-wrap attendance-table-scroll">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -1555,6 +1618,7 @@ function renderDailyAttendanceTables(records) {
                 </tbody>
               </table>
             </div>
+            ${teamPaged.controlsHtml}
           </div>
         `;
       }).join('');
@@ -1563,7 +1627,8 @@ function renderDailyAttendanceTables(records) {
       if (directRecords.length > 0) {
         const dCompleted = directRecords.filter(r => r.checkout_server_timestamp || r.attendance_status === 'COMPLETED');
         const dActive = directRecords.filter(r => r.attendance_status === 'CHECKED_IN' || r.attendance_status === 'ON_BREAK');
-        const dRowsHtml = directRecords.map(r => renderAttendanceDailyRow(r, dateStr, false)).join('');
+        const directPaged = paginateAttendanceRows(`day_${dateStr}_direct`, directRecords);
+        const dRowsHtml = directPaged.pageRows.map(r => renderAttendanceDailyRow(r, dateStr, false)).join('');
 
         directCardHtml = `
           <div class="team-attendance-group direct-assignment" style="margin-top: 14px;">
@@ -1587,7 +1652,7 @@ function renderDailyAttendanceTables(records) {
                 ` : ''}
               </div>
             </div>
-            <div class="table-responsive-wrap">
+            <div class="table-responsive-wrap attendance-table-scroll">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -1609,6 +1674,7 @@ function renderDailyAttendanceTables(records) {
                 </tbody>
               </table>
             </div>
+            ${directPaged.controlsHtml}
           </div>
         `;
       }
@@ -1616,9 +1682,10 @@ function renderDailyAttendanceTables(records) {
       dayContentHtml = (teamCardsHtml || '') + (directCardHtml || '');
     } else {
       // Individual View (flat chronological roster)
-      const rowsHtml = dayRecords.map(r => renderAttendanceDailyRow(r, dateStr, false)).join('');
+      const dayPaged = paginateAttendanceRows(`day_${dateStr}`, dayRecords);
+      const rowsHtml = dayPaged.pageRows.map(r => renderAttendanceDailyRow(r, dateStr, false)).join('');
       dayContentHtml = `
-        <div class="table-responsive-wrap">
+        <div class="table-responsive-wrap attendance-table-scroll">
           <table class="data-table">
             <thead>
               <tr>
@@ -1640,6 +1707,7 @@ function renderDailyAttendanceTables(records) {
             </tbody>
           </table>
         </div>
+        ${dayPaged.controlsHtml}
       `;
     }
 
