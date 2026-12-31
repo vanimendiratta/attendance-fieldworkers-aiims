@@ -4,6 +4,7 @@ const express        = require('express');
 const router         = express.Router();
 const crypto         = require('crypto');
 const fs             = require('fs');
+const jwt            = require('jsonwebtoken');
 const { query, initSeed } = require('../db/database');
 const attendanceService = require('../services/attendance_service');
 const imageStorageService = require('../services/image_storage_service');
@@ -211,7 +212,9 @@ router.get('/employees', requireAuthenticatedAdmin, async (req, res) => {
     const params = [employerId];
     let sql = `
       SELECT e.id, e.employer_id, e.name, e.email, e.department, e.designation, e.is_admin, e.is_active,
-             e.team_id, e.state, e.district, e.created_at, COALESCE(t.name, 'Unassigned') AS team_name
+             e.team_id, e.state, e.district, e.created_at,
+             e.password_reset_enabled, e.password_reset_expires_at,
+             COALESCE(t.name, 'Unassigned') AS team_name
       FROM employees e
       LEFT JOIN teams t ON e.team_id = t.id
       WHERE e.employer_id = $1
@@ -421,6 +424,231 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
       message: passwordChanged ? 'Employee profile and password updated successfully.' : 'Employee profile updated successfully.'
     });
   } catch (err) { return handleApiError(res, req, err); }
+});
+
+// ---------------------------------------------------------------------------
+// 3d. Admin: Enable One-Time Password Reset Access (JWT-Secured Flow)
+// ---------------------------------------------------------------------------
+function getPasswordResetJwtSecret() {
+  return process.env.PASSWORD_RESET_JWT_SECRET
+    || process.env.JWT_SECRET
+    || process.env.SESSION_SECRET
+    || crypto.createHash('sha256').update(String(process.env.DATABASE_URL || 'aiims-attendance-reset-key')).digest('hex');
+}
+
+router.post('/admin/employees/:id/enable-password-reset', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const employerId = req.employerId;
+    const empId = req.params.id;
+
+    const empRes = await query(
+      'SELECT id, name, employer_id FROM employees WHERE id = $1 AND employer_id = $2',
+      [empId, employerId]
+    );
+    const employee = empRes.rows[0];
+    if (!employee) {
+      return res.status(404).json({ success: false, error: 'Employee not found.' });
+    }
+
+    const jti = crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex');
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); // 24 hours
+
+    await query(
+      `UPDATE employees
+          SET password_reset_enabled = 1,
+              password_reset_jti = $1,
+              password_reset_expires_at = $2,
+              updated_at = $3
+        WHERE id = $4 AND employer_id = $5`,
+      [jti, expiresAt, new Date().toISOString(), empId, employerId]
+    );
+
+    // Revoke active sessions so employee must sign in again after resetting
+    await sessionService.revokeUserSessions(empId).catch(() => {});
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+    attendanceService.logAudit(
+      'ADMIN_PASSWORD_RESET_ENABLED',
+      empId,
+      employerId,
+      'ENABLE_PASSWORD_RESET',
+      'SUCCESS',
+      { employee_name: employee.name, expires_at: expiresAt },
+      clientIp,
+      userAgent
+    );
+
+    res.json({
+      success: true,
+      employee_id: empId,
+      expires_at: expiresAt,
+      message: `Password reset access enabled for ${formatPersonName(employee.name)} (${empId}). They can now use "Forgot Password" on the login page to set a new password.`
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3e. Employee: Forgot Password — Check Reset Access & Issue Short-Lived JWT
+// ---------------------------------------------------------------------------
+router.post('/auth/employee/password-reset/check', authService.rateLimitMiddleware(authService.loginRateLimiter, 'Password Reset Check'), async (req, res) => {
+  try {
+    const { employer_id, identifier } = req.body || {};
+    const cleanOrg = String(employer_id || 'ORG-001').trim();
+    const cleanId = String(identifier || '').trim();
+
+    if (!cleanId) {
+      return res.status(400).json({ success: false, error: 'Please enter your Employee ID or registered email address.' });
+    }
+
+    const empRes = await query(
+      `SELECT id, employer_id, name, email, is_active,
+              password_reset_enabled, password_reset_jti, password_reset_expires_at
+         FROM employees
+        WHERE employer_id = $1
+          AND (UPPER(id) = UPPER($2) OR LOWER(email) = LOWER($2))
+        LIMIT 1`,
+      [cleanOrg, cleanId]
+    );
+    const emp = empRes.rows[0];
+
+    const isEnabled = emp
+      && emp.is_active
+      && Number(emp.password_reset_enabled) === 1
+      && emp.password_reset_jti
+      && emp.password_reset_expires_at
+      && new Date(emp.password_reset_expires_at).getTime() > Date.now();
+
+    if (!isEnabled) {
+      return res.json({
+        success: true,
+        reset_allowed: false,
+        message: 'Password reset access is not currently enabled for this account. Please contact your Administrator to request password reset access.'
+      });
+    }
+
+    const resetToken = jwt.sign(
+      {
+        sub: emp.id,
+        org: emp.employer_id,
+        jti: emp.password_reset_jti,
+        purpose: 'password_reset'
+      },
+      getPasswordResetJwtSecret(),
+      { algorithm: 'HS256', expiresIn: '15m' }
+    );
+
+    res.json({
+      success: true,
+      reset_allowed: true,
+      reset_token: resetToken,
+      employee_id: emp.id,
+      employee_name: formatPersonName(emp.name),
+      message: 'Password reset access verified. Please enter and confirm your new password.'
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3f. Employee: Complete Password Reset (Verify JWT + Save scrypt Hash)
+// ---------------------------------------------------------------------------
+router.post('/auth/employee/password-reset/complete', authService.rateLimitMiddleware(authService.loginRateLimiter, 'Password Reset Complete'), async (req, res) => {
+  try {
+    const { reset_token, new_password, confirm_password } = req.body || {};
+
+    if (!reset_token || !new_password || !confirm_password) {
+      return res.status(400).json({ success: false, error: 'Reset token, new password, and confirm password are required.' });
+    }
+    if (String(new_password) !== String(confirm_password)) {
+      return res.status(400).json({ success: false, error: 'New password and confirm password do not match.' });
+    }
+
+    const policyCheck = authService.validatePasswordPolicy(String(new_password));
+    if (!policyCheck.valid) {
+      return res.status(400).json({ success: false, error: policyCheck.error });
+    }
+
+    let payload;
+    try {
+      payload = jwt.verify(String(reset_token), getPasswordResetJwtSecret(), { algorithms: ['HS256'] });
+    } catch (_) {
+      return res.status(401).json({ success: false, error: 'Reset session expired or invalid. Please click Forgot Password again.' });
+    }
+
+    if (!payload || payload.purpose !== 'password_reset' || !payload.sub || !payload.org || !payload.jti) {
+      return res.status(401).json({ success: false, error: 'Invalid password reset token.' });
+    }
+
+    const empRes = await query(
+      `SELECT id, employer_id, name, password_reset_enabled, password_reset_jti, password_reset_expires_at
+         FROM employees
+        WHERE id = $1 AND employer_id = $2
+        LIMIT 1`,
+      [payload.sub, payload.org]
+    );
+    const emp = empRes.rows[0];
+    const stillValid = emp
+      && Number(emp.password_reset_enabled) === 1
+      && emp.password_reset_jti === payload.jti
+      && emp.password_reset_expires_at
+      && new Date(emp.password_reset_expires_at).getTime() > Date.now();
+
+    if (!stillValid) {
+      return res.status(403).json({
+        success: false,
+        error: 'Password reset access has expired or was already used. Please contact your Administrator.'
+      });
+    }
+
+    const newHash = authService.hashPassword(String(new_password));
+    await query(
+      `UPDATE employees
+          SET password = $1,
+              password_reset_enabled = 0,
+              password_reset_jti = NULL,
+              password_reset_expires_at = NULL,
+              updated_at = $2
+        WHERE id = $3 AND employer_id = $4`,
+      [newHash, new Date().toISOString(), emp.id, emp.employer_id]
+    );
+
+    // Revoke any existing sessions after password change
+    await sessionService.revokeUserSessions(emp.id).catch(() => {});
+
+    // Non-blocking sync to EMS SQLite users table if present
+    try {
+      const emsDb = require('../../ems/server/database/db');
+      const bcrypt = require('bcryptjs');
+      emsDb.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE employee_id = ?').run(
+        bcrypt.hashSync(String(new_password), 10),
+        emp.id
+      );
+    } catch (_) {}
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown';
+    attendanceService.logAudit(
+      'EMPLOYEE_PASSWORD_RESET_COMPLETED',
+      emp.id,
+      emp.employer_id,
+      'PASSWORD_RESET',
+      'SUCCESS',
+      { employee_name: emp.name },
+      clientIp,
+      userAgent
+    );
+
+    res.json({
+      success: true,
+      message: 'Your password has been updated securely. You can now sign in with your new password.'
+    });
+  } catch (err) {
+    return handleApiError(res, req, err);
+  }
 });
 
 // ---------------------------------------------------------------------------

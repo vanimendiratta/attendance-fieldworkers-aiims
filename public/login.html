@@ -72,7 +72,78 @@
             <button type="submit" class="btn btn-primary" id="btnSubmitLogin" style="width: 100%; padding: 10px; font-size: 14px;">
               Sign In
             </button>
+
+            <div style="text-align: center; margin-top: 12px;">
+              <button type="button" id="btnForgotPasswordLink" onclick="openForgotPasswordPanel()" style="background: none; border: none; color: #2563eb; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline;">
+                Forgot Password?
+              </button>
+            </div>
           </form>
+        </div>
+      </div>
+
+      <!-- FORGOT PASSWORD / SECURE RESET PANEL -->
+      <div id="authForgotPasswordPanel" style="display: none;">
+        <div style="text-align: center; margin-bottom: 16px;">
+          <h2 style="font-size: 17px; font-weight: 700; color: var(--color-text-primary);">Password Reset</h2>
+          <p style="font-size: 12px; color: var(--color-text-tertiary); margin-top: 2px;">Administrator-approved secure password reset</p>
+        </div>
+
+        <div id="forgotInfoBanner" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 12px; line-height: 1.45;"></div>
+
+        <!-- Step 1: Enter ID or Email to check if Admin enabled reset -->
+        <form id="forgotCheckForm">
+          <div style="margin-bottom: 14px;">
+            <label class="form-label" for="forgotIdentifier">Employee ID or Registered Email *</label>
+            <input type="text" id="forgotIdentifier" required class="form-input" placeholder="e.g. FW-XXXXXX or name@gmail.com" autocomplete="username">
+          </div>
+          <button type="submit" class="btn btn-primary" id="btnCheckResetAccess" style="width: 100%; padding: 10px; font-size: 14px;">
+            Check Reset Access
+          </button>
+        </form>
+
+        <!-- Contact Administrator Notice (shown when reset is NOT enabled) -->
+        <div id="forgotContactAdminCard" style="display: none; margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 12px; line-height: 1.5;">
+          <div style="font-weight: 700; margin-bottom: 4px;">Administrator Approval Required</div>
+          <p style="margin: 0;">For security reasons, password reset access is disabled by default. Please contact your <strong>AIIMS Attendance Administrator</strong> and ask them to click <strong>Reset Password</strong> next to your profile.</p>
+          <p style="margin: 6px 0 0;">Once enabled, come back here and click <strong>Check Reset Access</strong> to set your new password.</p>
+        </div>
+
+        <!-- Step 2: Set New Password + Confirm Password (shown when JWT reset access verified) -->
+        <form id="forgotCompleteForm" style="display: none; margin-top: 6px;">
+          <div style="margin-bottom: 12px; font-size: 12px; color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 8px 10px; border-radius: 6px;">
+            Reset access verified for <strong id="forgotVerifiedName"></strong>.
+          </div>
+
+          <div style="margin-bottom: 12px;">
+            <label class="form-label" for="forgotNewPassword">New Password *</label>
+            <div class="password-input-wrap">
+              <input type="password" id="forgotNewPassword" required class="form-input" placeholder="Min 8 chars, upper, lower, number, symbol" autocomplete="new-password">
+              <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('forgotNewPassword', this)" aria-label="Toggle password visibility">
+                <span class="eye-icon ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+              </button>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 16px;">
+            <label class="form-label" for="forgotConfirmPassword">Confirm New Password *</label>
+            <div class="password-input-wrap">
+              <input type="password" id="forgotConfirmPassword" required class="form-input" placeholder="Re-enter new password" autocomplete="new-password">
+              <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('forgotConfirmPassword', this)" aria-label="Toggle password visibility">
+                <span class="eye-icon ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary" id="btnCompleteReset" style="width: 100%; padding: 10px; font-size: 14px;">
+            Update Password &amp; Return to Sign In
+          </button>
+        </form>
+
+        <div style="text-align: center; margin-top: 16px;">
+          <button type="button" onclick="closeForgotPasswordPanel()" style="background: none; border: none; color: #64748b; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline;">
+            &larr; Back to Sign In
+          </button>
         </div>
       </div>
 
@@ -239,6 +310,6 @@
   </div>
 
   <script src="face_biometric_client.js?v=3"></script>
-  <script src="login.js?v=2"></script>
+  <script src="login.js?v=3"></script>
 </body>
 </html>

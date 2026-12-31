@@ -2188,7 +2188,7 @@ function renderEmployeesTable(employees) {
               <span>Timesheet</span>
             </button>
             <button class="btn btn-secondary" onclick="handleEditEmployee('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}', '${escapeHtml(e.department || '')}', '${escapeHtml(e.designation || '')}')" style="padding: 4px 10px; font-size: 11px;">Edit Profile</button>
-            <button class="btn btn-secondary" onclick="handleChangeEmployeePassword('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}')" style="padding: 4px 10px; font-size: 11px;">Change Password</button>
+            <button class="btn btn-secondary" onclick="handleChangeEmployeePassword('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}')" style="padding: 4px 10px; font-size: 11px;">${(Number(e.password_reset_enabled) === 1 && e.password_reset_expires_at && new Date(e.password_reset_expires_at).getTime() > Date.now()) ? 'Reset Enabled' : 'Reset Password'}</button>
             <button class="btn btn-danger" onclick="handleDeleteEmployee('${escapeHtml(e.id)}', '${escapeHtml(fmtPersonName(e.name))}')" style="padding: 4px 10px; font-size: 11px;">Delete</button>
           </div>
         </td>
@@ -2419,34 +2419,29 @@ window.handleEditEmployee = function(empId, currentName, currentDept, currentDes
 };
 
 /**
- * Change Employee Password Handler (Admin Level)
+ * Reset Employee Password Access Handler (Admin Level — JWT One-Time Reset Flow)
  */
 window.handleChangeEmployeePassword = async function(empId, currentName) {
-  const newPass = window.prompt(
-    `Set new password for ${currentName || 'employee'} (${empId}):\n\nRequirements:\n- Minimum 8 characters\n- At least 1 uppercase letter\n- At least 1 lowercase letter\n- At least 1 number\n- At least 1 special character (!@#$%^&* etc.)`
-  );
-  if (newPass === null) return;
-  if (!newPass.trim()) {
-    alert('Password cannot be empty.');
-    return;
-  }
-
-  try {
-    const res = await adminFetch(`/api/employees/${encodeURIComponent(empId)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        password: newPass.trim()
-      })
-    });
-    const data = await res.json();
-    if (data.success) {
-      alert(`Password updated successfully for ${currentName || empId}.`);
-    } else {
-      alert(`Password update failed: ${data.error || 'Server error'}`);
+  await showConfirmModal({
+    title: 'Enable Password Reset Access',
+    message: `Allow ${currentName || 'this employee'} to set a new password using "Forgot Password" on the login page? For security, this grants one-time reset access valid for 24 hours and signs out their current session.`,
+    itemDetails: `${currentName || 'Employee'} (${empId})`,
+    confirmText: 'Enable Reset Access',
+    cancelText: 'Cancel',
+    loadingText: 'Enabling...',
+    variant: 'warning',
+    onConfirm: async () => {
+      const res = await adminFetch(`/api/admin/employees/${encodeURIComponent(empId)}/enable-password-reset`, {
+        method: 'POST'
+      });
+      const data = await res.json().catch(() => ({ success: false, error: 'Server error' }));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to enable password reset access.');
+      }
+      await loadEmployees();
+      alert(data.message || `Password reset access enabled for ${currentName} (${empId}).`);
     }
-  } catch (err) {
-    alert(`Error updating password: ${err.message}`);
-  }
+  });
 };
 
 /**

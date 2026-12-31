@@ -10,6 +10,147 @@ let signupSimCanvas = null;
 let signupSimAnim = null;
 let enrolledSignupFace = { photo: null, descriptor: null };
 let currentSignupPreIssued = { employee_id: '', id_token: '' };
+let pendingPasswordResetJwt = null;
+
+window.openForgotPasswordPanel = function() {
+  pendingPasswordResetJwt = null;
+  const signInPanel = document.getElementById('authSignInPanel');
+  const signUpPanel = document.getElementById('authSignUpPanel');
+  const forgotPanel = document.getElementById('authForgotPasswordPanel');
+  if (signInPanel) signInPanel.style.display = 'none';
+  if (signUpPanel) signUpPanel.style.display = 'none';
+  if (forgotPanel) forgotPanel.style.display = 'block';
+
+  const checkForm = document.getElementById('forgotCheckForm');
+  const completeForm = document.getElementById('forgotCompleteForm');
+  const contactCard = document.getElementById('forgotContactAdminCard');
+  const banner = document.getElementById('forgotInfoBanner');
+  if (checkForm) checkForm.style.display = 'block';
+  if (completeForm) completeForm.style.display = 'none';
+  if (contactCard) contactCard.style.display = 'none';
+  if (banner) banner.style.display = 'none';
+
+  const loginId = (document.getElementById('loginEmployeeId')?.value || '').trim();
+  const forgotInput = document.getElementById('forgotIdentifier');
+  if (forgotInput && loginId && !forgotInput.value) forgotInput.value = loginId;
+  setTimeout(() => forgotInput?.focus(), 50);
+};
+
+window.closeForgotPasswordPanel = function() {
+  pendingPasswordResetJwt = null;
+  const forgotPanel = document.getElementById('authForgotPasswordPanel');
+  const signInPanel = document.getElementById('authSignInPanel');
+  if (forgotPanel) forgotPanel.style.display = 'none';
+  if (signInPanel) signInPanel.style.display = 'block';
+};
+
+function showForgotBanner(msg, isError = false) {
+  const banner = document.getElementById('forgotInfoBanner');
+  if (!banner) return;
+  banner.textContent = msg;
+  banner.style.display = 'block';
+  banner.style.background = isError ? '#fef2f2' : '#f0fdf4';
+  banner.style.border = isError ? '1px solid #fecaca' : '1px solid #bbf7d0';
+  banner.style.color = isError ? '#991b1b' : '#166534';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const checkForm = document.getElementById('forgotCheckForm');
+  const completeForm = document.getElementById('forgotCompleteForm');
+
+  if (checkForm) {
+    checkForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btnCheckResetAccess');
+      const contactCard = document.getElementById('forgotContactAdminCard');
+      const banner = document.getElementById('forgotInfoBanner');
+      if (contactCard) contactCard.style.display = 'none';
+      if (banner) banner.style.display = 'none';
+
+      const identifier = (document.getElementById('forgotIdentifier')?.value || '').trim();
+      const employer_id = document.getElementById('loginEmployerSelect')?.value || 'ORG-001';
+      if (!identifier) {
+        showForgotBanner('Please enter your Employee ID or registered email address.', true);
+        return;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+      try {
+        const res = await fetch('/api/auth/employee/password-reset/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ employer_id, identifier })
+        });
+        const data = await res.json().catch(() => ({ success: false, error: 'Server error' }));
+        if (!res.ok || !data.success) {
+          showForgotBanner(data.error || 'Unable to verify reset access.', true);
+          return;
+        }
+        if (!data.reset_allowed) {
+          if (contactCard) contactCard.style.display = 'block';
+          return;
+        }
+
+        pendingPasswordResetJwt = data.reset_token;
+        checkForm.style.display = 'none';
+        if (completeForm) completeForm.style.display = 'block';
+        const verifiedNameEl = document.getElementById('forgotVerifiedName');
+        if (verifiedNameEl) verifiedNameEl.textContent = `${data.employee_name || ''} (${data.employee_id || ''})`.trim();
+        setTimeout(() => document.getElementById('forgotNewPassword')?.focus(), 50);
+      } catch (err) {
+        showForgotBanner(`Connection error: ${err.message}`, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Check Reset Access'; }
+      }
+    });
+  }
+
+  if (completeForm) {
+    completeForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btnCompleteReset');
+      const newPassword = document.getElementById('forgotNewPassword')?.value || '';
+      const confirmPassword = document.getElementById('forgotConfirmPassword')?.value || '';
+
+      if (newPassword !== confirmPassword) {
+        showForgotBanner('New password and confirm password do not match.', true);
+        return;
+      }
+      if (!pendingPasswordResetJwt) {
+        showForgotBanner('Reset session expired. Please check reset access again.', true);
+        return;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = 'Updating Password...'; }
+      try {
+        const res = await fetch('/api/auth/employee/password-reset/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reset_token: pendingPasswordResetJwt,
+            new_password: newPassword,
+            confirm_password: confirmPassword
+          })
+        });
+        const data = await res.json().catch(() => ({ success: false, error: 'Server error' }));
+        if (!res.ok || !data.success) {
+          showForgotBanner(data.error || 'Failed to update password.', true);
+          return;
+        }
+
+        pendingPasswordResetJwt = null;
+        completeForm.reset();
+        completeForm.style.display = 'none';
+        showForgotBanner(data.message || 'Password updated successfully! You can now sign in.', false);
+        setTimeout(() => window.closeForgotPasswordPanel(), 1800);
+      } catch (err) {
+        showForgotBanner(`Connection error: ${err.message}`, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Update Password & Return to Sign In'; }
+      }
+    });
+  }
+});
 
 const loginErrorBanner = document.getElementById('loginErrorBanner');
 const loginErrorMessage = document.getElementById('loginErrorMessage');

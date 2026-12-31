@@ -104,6 +104,9 @@ async function ensureSchema() {
         // 1. Critical Employee Columns (ensures Signup works immediately)
         `ALTER TABLE employees ADD COLUMN IF NOT EXISTS dob DATE`,
         `ALTER TABLE employees ADD COLUMN IF NOT EXISTS updated_at TEXT`,
+        `ALTER TABLE employees ADD COLUMN IF NOT EXISTS password_reset_enabled INTEGER DEFAULT 0`,
+        `ALTER TABLE employees ADD COLUMN IF NOT EXISTS password_reset_jti TEXT`,
+        `ALTER TABLE employees ADD COLUMN IF NOT EXISTS password_reset_expires_at TEXT`,
 
         // 2. Attendance schema extensions
         `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS punch_location_type TEXT DEFAULT 'FIELD_SITE'`,
