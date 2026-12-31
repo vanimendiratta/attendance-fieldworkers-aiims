@@ -2048,11 +2048,15 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
           <div>
             <label class="form-label" for="editEmpState">State / UT</label>
-            <input type="text" id="editEmpState" class="form-input" placeholder="e.g. Punjab">
+            <select id="editEmpState" class="form-select">
+              <option value="">Select State / UT</option>
+            </select>
           </div>
           <div>
             <label class="form-label" for="editEmpDistrict">District</label>
-            <input type="text" id="editEmpDistrict" class="form-input" placeholder="e.g. Jalandhar">
+            <select id="editEmpDistrict" class="form-select" disabled>
+              <option value="">Select State First</option>
+            </select>
           </div>
         </div>
 
@@ -2072,7 +2076,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=4"></script>
-  <script src="admin.js?v=25"></script>
+  <script src="admin.js?v=26"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

@@ -2311,6 +2311,58 @@ function closeEditEmployeeModal() {
   if (errEl) errEl.style.display = 'none';
 }
 
+function populateEditEmpStateOptions(selectedState = '', selectedDistrict = '') {
+  const stateEl = document.getElementById('editEmpState');
+  const distEl = document.getElementById('editEmpDistrict');
+  if (!stateEl || !distEl) return;
+
+  const states = (typeof window.getAllIndianStates === 'function')
+    ? window.getAllIndianStates()
+    : (window.INDIA_STATES_DISTRICTS ? Object.keys(window.INDIA_STATES_DISTRICTS).sort() : []);
+
+  const canonicalState = (typeof window.normalizeIndianStateName === 'function' && selectedState)
+    ? (window.normalizeIndianStateName(selectedState) || selectedState)
+    : (selectedState || '');
+
+  stateEl.innerHTML = '<option value="">Select State / UT</option>' +
+    states.map((st) => `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`).join('');
+
+  if (canonicalState) {
+    const match = states.find((st) => st.toLowerCase() === canonicalState.toLowerCase());
+    stateEl.value = match || '';
+  } else {
+    stateEl.value = '';
+  }
+
+  populateEditEmpDistrictOptions(stateEl.value, selectedDistrict);
+}
+
+function populateEditEmpDistrictOptions(selectedState = '', selectedDistrict = '') {
+  const distEl = document.getElementById('editEmpDistrict');
+  if (!distEl) return;
+
+  if (!selectedState) {
+    distEl.innerHTML = '<option value="">Select State First</option>';
+    distEl.disabled = true;
+    return;
+  }
+
+  const districts = (typeof window.getDistrictsForIndianState === 'function')
+    ? window.getDistrictsForIndianState(selectedState)
+    : ((window.INDIA_STATES_DISTRICTS && window.INDIA_STATES_DISTRICTS[selectedState]) || []);
+
+  distEl.innerHTML = '<option value="">Select District</option>' +
+    districts.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+  distEl.disabled = districts.length === 0;
+
+  if (selectedDistrict) {
+    const match = districts.find((d) => d.toLowerCase() === String(selectedDistrict).trim().toLowerCase());
+    distEl.value = match || '';
+  } else {
+    distEl.value = '';
+  }
+}
+
 function bindEditEmployeeModal() {
   if (editEmployeeModalBound) return;
   editEmployeeModalBound = true;
@@ -2319,6 +2371,13 @@ function bindEditEmployeeModal() {
   const form = document.getElementById('editEmployeeForm');
   const btnClose = document.getElementById('btnCloseEditEmployeeModal');
   const btnCancel = document.getElementById('btnCancelEditEmployee');
+  const stateSelect = document.getElementById('editEmpState');
+
+  if (stateSelect) {
+    stateSelect.addEventListener('change', () => {
+      populateEditEmpDistrictOptions(stateSelect.value, '');
+    });
+  }
 
   if (btnClose) btnClose.addEventListener('click', closeEditEmployeeModal);
   if (btnCancel) btnCancel.addEventListener('click', closeEditEmployeeModal);
@@ -2407,8 +2466,7 @@ window.handleEditEmployee = function(empId, currentName, currentDept, currentDes
   document.getElementById('editEmpName').value = fmtPersonName(currentName || (cached && cached.name) || '');
   document.getElementById('editEmpDept').value = currentDept || (cached && cached.department) || 'CDER';
   document.getElementById('editEmpDesig').value = currentDesig || (cached && cached.designation) || '';
-  document.getElementById('editEmpState').value = (cached && cached.state) || '';
-  document.getElementById('editEmpDistrict').value = (cached && cached.district) || '';
+  populateEditEmpStateOptions((cached && cached.state) || '', (cached && cached.district) || '');
   document.getElementById('editEmpPassword').value = '';
 
   const errEl = document.getElementById('editEmployeeError');
