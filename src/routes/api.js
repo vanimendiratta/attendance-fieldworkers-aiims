@@ -24,6 +24,7 @@ const csvService = require('../services/csv_service');
 const totpService = require('../services/totp_service');
 const {
   extractToken,
+  extractAllCookieTokens,
   requireAuthenticatedEmployee,
   requireAuthenticatedAdmin,
   requireAuthenticatedUser
@@ -61,6 +62,16 @@ function setSessionCookie(res, req, token) {
     return;
   }
   res.setHeader('Set-Cookie', mainCookie);
+}
+
+function collectPresentedTokens(req) {
+  const set = new Set();
+  const primary = extractToken(req);
+  if (primary) set.add(primary);
+  for (const t of extractAllCookieTokens(req)) {
+    if (t) set.add(t);
+  }
+  return Array.from(set);
 }
 
 function handleApiError(res, req, err, defaultMsg = 'Internal server error') {
@@ -459,18 +470,15 @@ router.post('/auth/employee/login', authService.rateLimitMiddleware(authService.
 
     attendanceService.logAudit('EMPLOYEE_LOGIN_SUCCESS', employee.id, employer.id, 'EMPLOYEE_LOGIN', 'SUCCESS', {}, clientIp, userAgent);
 
-    // Single-Active-Session Policy: reject new login if the account is already actively logged in.
-    const existingSession = await sessionService.getActiveSessionForUser(employee.id, 'employee');
-    if (existingSession) {
-      return res.status(409).json({
-        success: false,
-        code: 'ACTIVE_SESSION_EXISTS',
-        error: 'This account is already logged in on another device. Please log out from that device before logging in here.'
-      });
-    }
-
-    const session = await sessionService.createSession({
-      sessionType: 'employee', userId: employee.id, employerId: employer.id, clientIp, userAgent
+    // Single-Active-Session Policy: replace same-device stale session (tab close / cookie mismatch),
+    // while strictly blocking concurrent logins from any different device.
+    const session = await sessionService.acquireSessionForLogin({
+      sessionType: 'employee',
+      userId: employee.id,
+      employerId: employer.id,
+      clientIp,
+      userAgent,
+      presentedTokens: collectPresentedTokens(req)
     });
 
     setSessionCookie(res, req, session.token);
@@ -921,18 +929,14 @@ router.post('/auth/employee/face-login', authService.rateLimitMiddleware(authSer
 
     attendanceService.logAudit('EMPLOYEE_FACE_LOGIN_SUCCESS', matchedEmp.id, matchedEmp.employer_id, 'FACE_UNLOCK', 'SUCCESS', { confidence: matchResult.confidence }, clientIp, userAgent);
 
-    // Single-Active-Session Policy: reject face login if employee already has an active session.
-    const existingFaceSession = await sessionService.getActiveSessionForUser(matchedEmp.id, 'employee');
-    if (existingFaceSession) {
-      return res.status(409).json({
-        success: false,
-        code: 'ACTIVE_SESSION_EXISTS',
-        error: 'This account is already logged in on another device. Please log out from that device before logging in here.'
-      });
-    }
-
-    const session = await sessionService.createSession({
-      sessionType: 'employee', userId: matchedEmp.id, employerId: matchedEmp.employer_id, clientIp, userAgent
+    // Single-Active-Session Policy: replace same-device stale session, block different-device logins.
+    const session = await sessionService.acquireSessionForLogin({
+      sessionType: 'employee',
+      userId: matchedEmp.id,
+      employerId: matchedEmp.employer_id,
+      clientIp,
+      userAgent,
+      presentedTokens: collectPresentedTokens(req)
     });
 
     setSessionCookie(res, req, session.token);
@@ -1051,18 +1055,14 @@ router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.
     // Unenrolled admin: create full session directly (backward compatibility)
     attendanceService.logAudit('ADMIN_LOGIN_SUCCESS', null, employer_id, 'EMPLOYER_LOGIN', 'SUCCESS', { admin_username }, clientIp, userAgent);
 
-    // Single-Active-Session Policy: reject admin login if an active admin session already exists.
-    const existingAdminSession = await sessionService.getActiveSessionForUser(employer.admin_username, 'admin');
-    if (existingAdminSession) {
-      return res.status(409).json({
-        success: false,
-        code: 'ACTIVE_SESSION_EXISTS',
-        error: 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
-      });
-    }
-
-    const session = await sessionService.createSession({
-      sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
+    // Single-Active-Session Policy: replace same-device stale admin session, block different-device logins.
+    const session = await sessionService.acquireSessionForLogin({
+      sessionType: 'admin',
+      userId: employer.admin_username,
+      employerId: employer.id,
+      clientIp,
+      userAgent,
+      presentedTokens: collectPresentedTokens(req)
     });
 
     setSessionCookie(res, req, session.token);
@@ -1187,19 +1187,14 @@ router.post('/auth/employer/verify-otp', authService.rateLimitMiddleware(authSer
 
     attendanceService.logAudit('ADMIN_2FA_SUCCESS', null, employer.id, 'VERIFY_OTP', 'SUCCESS', { admin_username: employer.admin_username }, clientIp, userAgent);
 
-    // Single-Active-Session check
-    const existingAdminSession = await sessionService.getActiveSessionForUser(employer.admin_username, 'admin');
-    if (existingAdminSession) {
-      return res.status(409).json({
-        success: false,
-        code: 'ACTIVE_SESSION_EXISTS',
-        error: 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
-      });
-    }
-
-    // Create session
-    const session = await sessionService.createSession({
-      sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
+    // Single-Active-Session check (same-device re-login allowed, different device blocked)
+    const session = await sessionService.acquireSessionForLogin({
+      sessionType: 'admin',
+      userId: employer.admin_username,
+      employerId: employer.id,
+      clientIp,
+      userAgent,
+      presentedTokens: collectPresentedTokens(req)
     });
 
     setSessionCookie(res, req, session.token);
@@ -1319,18 +1314,14 @@ router.post('/auth/employer/use-recovery-code', authService.rateLimitMiddleware(
 
     attendanceService.logAudit('ADMIN_RECOVERY_CODE_SUCCESS', null, employer.id, 'RECOVERY_CODE', 'SUCCESS', { admin_username: employer.admin_username, codeId: matchedCodeRow.id }, clientIp, userAgent);
 
-    // Single-Active-Session check
-    const existingAdminSession = await sessionService.getActiveSessionForUser(employer.admin_username, 'admin');
-    if (existingAdminSession) {
-      return res.status(409).json({
-        success: false,
-        code: 'ACTIVE_SESSION_EXISTS',
-        error: 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
-      });
-    }
-
-    const session = await sessionService.createSession({
-      sessionType: 'admin', userId: employer.admin_username, employerId: employer.id, clientIp, userAgent
+    // Single-Active-Session check (same-device re-login allowed, different device blocked)
+    const session = await sessionService.acquireSessionForLogin({
+      sessionType: 'admin',
+      userId: employer.admin_username,
+      employerId: employer.id,
+      clientIp,
+      userAgent,
+      presentedTokens: collectPresentedTokens(req)
     });
 
     setSessionCookie(res, req, session.token);
@@ -1594,14 +1585,14 @@ router.post('/auth/logout', async (req, res) => {
   try {
     const clientIp  = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
     const userAgent = req.headers['user-agent'] || 'Unknown';
-    const token     = extractToken(req);
+    const tokens    = collectPresentedTokens(req);
 
     let employeeId = null, employerId = null;
-    if (token) {
+    for (const token of tokens) {
       const existing = await sessionService.lookupSession(token);
       if (existing) {
-        employeeId = existing.session_type === 'employee' ? existing.user_id : null;
-        employerId = existing.employer_id;
+        if (!employeeId && existing.session_type === 'employee') employeeId = existing.user_id;
+        if (!employerId) employerId = existing.employer_id;
       }
       await sessionService.revokeSession(token, 'LOGOUT');
     }
@@ -1610,12 +1601,13 @@ router.post('/auth/logout', async (req, res) => {
       attendanceService.logAudit('USER_LOGOUT', employeeId || null, employerId || null, 'LOGOUT', 'SUCCESS', {}, clientIp, userAgent);
     }
     const cookiePath = getCookiePath(req);
+    const secureFlag = shouldUseSecureCookie(req) ? '; Secure' : '';
     const clearedCookies = cookiePath !== '/'
       ? [
-          `attendance_session=; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=0`,
-          'attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+          `attendance_session=; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
+          `attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`
         ]
-      : 'attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+      : `attendance_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`;
     res.setHeader('Set-Cookie', clearedCookies);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
     res.json({ success: true, message: 'Logged out successfully.', code: 'LOGOUT_SUCCESS' });

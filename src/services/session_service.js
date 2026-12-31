@@ -339,6 +339,68 @@ async function cleanupExpiredSessions() {
  * @param {Date|string} [now]    - Optional test clock injection
  * @returns {Promise<Object|null>}
  */
+function normalizeClientIp(ip) {
+  if (!ip || typeof ip !== 'string') return '';
+  let cleaned = ip.split(',')[0].trim();
+  if (cleaned.startsWith('::ffff:')) cleaned = cleaned.slice(7);
+  if (cleaned === '::1') cleaned = '127.0.0.1';
+  return cleaned;
+}
+
+function isSameDeviceSession(existingSession, { clientIp = '', userAgent = '', presentedTokens = [] } = {}) {
+  if (!existingSession) return false;
+  if (Array.isArray(presentedTokens) && existingSession.id && presentedTokens.includes(existingSession.id)) {
+    return true;
+  }
+  const cleanReqUa = String(userAgent || '').trim();
+  const cleanExistingUa = String(existingSession.user_agent || '').trim();
+  if (!cleanReqUa || cleanReqUa === 'Unknown' || !cleanExistingUa || cleanExistingUa === 'Unknown') {
+    return false;
+  }
+  if (cleanReqUa !== cleanExistingUa) {
+    return false;
+  }
+  const reqIp = normalizeClientIp(clientIp);
+  const existingIp = normalizeClientIp(existingSession.client_ip);
+  return Boolean(reqIp && existingIp && reqIp === existingIp);
+}
+
+/**
+ * Acquire a single active session for an already-authenticated login.
+ * Replaces an existing session from the SAME browser/device (e.g. tab close or cookie loss)
+ * while still rejecting concurrent logins from any DIFFERENT device with 409 ACTIVE_SESSION_EXISTS.
+ */
+async function acquireSessionForLogin({
+  sessionType, userId, employerId,
+  clientIp = '127.0.0.1', userAgent = 'Unknown',
+  presentedTokens = [],
+  currentTime = null
+}) {
+  const existing = await getActiveSessionForUser(userId, sessionType, currentTime);
+  if (existing) {
+    const sameDevice = isSameDeviceSession(existing, { clientIp, userAgent, presentedTokens });
+    if (!sameDevice) {
+      const errMsg = sessionType === 'admin'
+        ? 'This administrator account is already logged in on another device. Please log out from that device before logging in here.'
+        : 'This account is already logged in on another device. Please log out from that device before logging in here.';
+      const activeErr = new Error(errMsg);
+      activeErr.code = 'ACTIVE_SESSION_EXISTS';
+      activeErr.status = 409;
+      throw activeErr;
+    }
+    await revokeSession(existing.id, 'SAME_DEVICE_RELOGIN');
+  }
+
+  return createSession({
+    sessionType,
+    userId,
+    employerId,
+    clientIp: normalizeClientIp(clientIp) || clientIp,
+    userAgent,
+    currentTime
+  });
+}
+
 async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null) {
   if (!userId || !sessionType) return null;
   let parsedDate;
@@ -352,7 +414,7 @@ async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null)
   const nowTime = parsedDate.getTime();
   try {
     const result = await executeQuery(
-      `SELECT id, created_at, last_activity, expires_at, client_ip
+      `SELECT id, created_at, last_activity, expires_at, client_ip, user_agent
          FROM sessions
         WHERE user_id = $1
           AND session_type = $2
@@ -386,6 +448,9 @@ async function getActiveSessionForUser(userId, sessionType, optionsOrNow = null)
 
 module.exports = {
   createSession,
+  acquireSessionForLogin,
+  isSameDeviceSession,
+  normalizeClientIp,
   getSession,
   verifySessionState,
   lookupSession,

@@ -165,6 +165,12 @@
     if (isExpiredState) return;
     isExpiredState = true;
 
+    let storedToken = null;
+    try {
+      const parsed = JSON.parse(getStoredSession() || 'null');
+      storedToken = parsed && parsed.token ? parsed.token : null;
+    } catch (_) {}
+
     clearAllClientAuth();
 
     try {
@@ -174,7 +180,8 @@
     // Invalidate server session safely
     try {
       const logoutUrl = '/api/auth/logout';
-      fetch(logoutUrl, { method: 'POST', keepalive: true }).catch(function() {});
+      const headers = storedToken ? { 'Authorization': `Bearer ${storedToken}`, 'x-session-token': storedToken } : {};
+      fetch(logoutUrl, { method: 'POST', credentials: 'same-origin', headers: headers, keepalive: true }).catch(function() {});
     } catch (_) {}
 
     showInAppSessionExpiredModal('Your session expired due to inactivity. Please log in again.');

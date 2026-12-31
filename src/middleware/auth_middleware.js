@@ -19,27 +19,46 @@ const { query }      = require('../db/database');
 // ---------------------------------------------------------------------------
 // Token extraction helper (synchronous — no DB access)
 // ---------------------------------------------------------------------------
+function extractAllCookieTokens(req) {
+  const tokens = [];
+  const cookieHeader = req && req.headers ? req.headers['cookie'] : '';
+  if (cookieHeader && typeof cookieHeader === 'string') {
+    const regex = /(?:^|;\s*)attendance_session=([^;]+)/g;
+    let m;
+    while ((m = regex.exec(cookieHeader)) !== null) {
+      const rawVal = m[1] ? m[1].trim() : '';
+      if (!rawVal) continue;
+      try {
+        const decoded = decodeURIComponent(rawVal).trim();
+        if (decoded && !tokens.includes(decoded)) tokens.push(decoded);
+      } catch (_) {
+        if (!tokens.includes(rawVal)) tokens.push(rawVal);
+      }
+    }
+  }
+  return tokens;
+}
+
 function extractToken(req) {
   // 1. Authorization: Bearer <token>
   const authHeader = req.headers['authorization'];
   if (authHeader && typeof authHeader === 'string') {
     const parts = authHeader.trim().split(/\s+/);
-    if (parts.length === 2 && parts[0].toLowerCase() === 'bearer') {
+    if (parts.length === 2 && parts[0].toLowerCase() === 'bearer' && parts[1]) {
       return parts[1];
     }
   }
 
   // 2. Custom header: x-session-token
   const customHeader = req.headers['x-session-token'];
-  if (customHeader && typeof customHeader === 'string') {
+  if (customHeader && typeof customHeader === 'string' && customHeader.trim()) {
     return customHeader.trim();
   }
 
-  // 3. Cookie: attendance_session=<token>
-  const cookieHeader = req.headers['cookie'];
-  if (cookieHeader && typeof cookieHeader === 'string') {
-    const match = cookieHeader.match(/(?:^|;\s*)attendance_session=([^;]+)/);
-    if (match) return decodeURIComponent(match[1].trim());
+  // 3. Cookie: attendance_session=<token> (skip empty placeholders)
+  const cookieTokens = extractAllCookieTokens(req);
+  if (cookieTokens.length > 0) {
+    return cookieTokens[0];
   }
 
   // 4. Query parameter: token=<token> or session_token=<token> (useful for media/photo requests)
@@ -292,6 +311,7 @@ async function requireAuthenticatedUser(req, res, next) {
 
 module.exports = {
   extractToken,
+  extractAllCookieTokens,
   requireAuthenticatedEmployee,
   requireAuthenticatedAdmin,
   requireAuthenticatedUser

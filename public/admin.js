@@ -290,15 +290,27 @@ async function handleAdminLogin(e) {
 }
 
 async function handleAdminLogout() {
-  if (currentEmployerSession) {
+  let storedToken = currentEmployerSession?.token || null;
+  if (!storedToken) {
     try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ employer_id: currentEmployerSession.employer_id })
-      });
-    } catch (e) {}
+      const saved = JSON.parse(localStorage.getItem('apex_employer_admin_session') || 'null');
+      storedToken = saved && saved.token ? saved.token : null;
+    } catch (_) {}
   }
+
+  try {
+    const headers = typeof getAuthHeaders === 'function' ? getAuthHeaders() : { 'Content-Type': 'application/json' };
+    if (storedToken && !headers['Authorization']) {
+      headers['Authorization'] = `Bearer ${storedToken}`;
+      headers['x-session-token'] = storedToken;
+    }
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({ employer_id: currentEmployerSession?.employer_id || null })
+    });
+  } catch (e) {}
 
   localStorage.removeItem('apex_employer_admin_session');
   currentEmployerSession = null;

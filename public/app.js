@@ -1692,15 +1692,30 @@ document.getElementById('btnCaptureSignupFace')?.addEventListener('click', captu
 document.getElementById('btnRetakeSignupFace')?.addEventListener('click', retakeSignupFace);
 
 DOM.btnLogoutEmployee.addEventListener('click', async () => {
-  if (state.currentEmployee) {
+  let storedToken = state.sessionToken;
+  if (!storedToken) {
     try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: getEmployeeAuthHeaders(),
-        body: JSON.stringify({ employee_id: state.currentEmployee.id, employer_id: state.currentEmployer?.id })
-      });
-    } catch (e) {}
+      const saved = JSON.parse(localStorage.getItem('apex_employee_session') || 'null');
+      storedToken = saved && saved.token ? saved.token : null;
+    } catch (_) {}
   }
+
+  try {
+    const logoutHeaders = getEmployeeAuthHeaders();
+    if (storedToken && !logoutHeaders['Authorization']) {
+      logoutHeaders['Authorization'] = `Bearer ${storedToken}`;
+      logoutHeaders['x-session-token'] = storedToken;
+    }
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: logoutHeaders,
+      body: JSON.stringify({
+        employee_id: state.currentEmployee?.id || null,
+        employer_id: state.currentEmployer?.id || null
+      })
+    });
+  } catch (e) {}
 
   localStorage.removeItem('apex_employee_session');
   state.sessionToken = null;
