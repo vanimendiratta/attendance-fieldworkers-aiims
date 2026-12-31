@@ -67,10 +67,12 @@
           <span>Hotel Stay</span>
           <span id="tabHotelStayIndicator" class="tab-pill-dot" style="display: none;"></span>
         </button>
+        <!-- Temporarily disabled: Employee Management tab
         <button type="button" id="tabNavEms" class="employee-tab-btn" role="tab" aria-selected="false" onclick="if(window.switchEmployeeView)window.switchEmployeeView('ems')">
           <span class="ui-icon ui-icon-xs"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
           <span>Employee Management</span>
         </button>
+        -->
       </nav>
 
       <!-- PANEL 1: ATTENDANCE PUNCH -->
@@ -425,8 +427,9 @@
         </section>
       </div> <!-- /panelHotelStay -->
 
-      <!-- PANEL 3: EMPLOYEE MANAGEMENT & LEAVE GOVERNANCE -->
+      <!-- PANEL 3: EMPLOYEE MANAGEMENT & LEAVE GOVERNANCE (Temporarily disabled)
       <div id="panelEmployeeManagement" class="employee-page-panel" style="display: none;"></div>
+      -->
 
     </main>
 
@@ -440,10 +443,12 @@
         <span class="ui-icon ui-icon-md"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg></span>
         <span>Hotel Stay</span>
       </button>
+      <!-- Temporarily disabled: Leave & EMS bottom nav tab
       <button class="bottom-nav-item" id="bnavEms" onclick="if(window.switchEmployeeView)window.switchEmployeeView('ems')">
         <span class="ui-icon ui-icon-md"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
         <span>Leave &amp; EMS</span>
       </button>
+      -->
       <button class="bottom-nav-item" id="bnavHistory" onclick="alert('Attendance History: Verified attendance records are synchronized directly with your employer’s REDCap instance.')">
         <span class="ui-icon ui-icon-md"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
         <span>History</span>
@@ -761,6 +766,6 @@
   <script src="./face_biometric_client.js?v=3"></script>
   <script src="./confirm_modal.js?v=2"></script>
   <script src="./session_timeout.js?v=3"></script>
-  <script src="./app.js?v=25"></script>
+  <script src="./app.js?v=26"></script>
 </body>
 </html>

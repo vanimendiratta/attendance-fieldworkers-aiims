@@ -1930,21 +1930,22 @@ if (DOM.btnModeTravel) {
  * Field Operations View Switcher (Attendance Punch vs Individual Hotel Page)
  */
 function switchEmployeeView(viewName) {
+  if (viewName === 'ems') viewName = 'punch';
   const isPunch = viewName === 'punch';
   const isHotel = viewName === 'hotel';
-  const isEms   = viewName === 'ems';
+  // const isEms   = viewName === 'ems';
 
   const panelPunch = document.getElementById('panelAttendancePunch') || DOM.panelAttendancePunch;
   const panelHotel = document.getElementById('panelHotelStay') || DOM.panelHotelStay;
-  const panelEms   = document.getElementById('panelEmployeeManagement');
+  // const panelEms   = document.getElementById('panelEmployeeManagement');
 
   if (panelPunch) panelPunch.style.display = isPunch ? 'block' : 'none';
   if (panelHotel) panelHotel.style.display = isHotel ? 'block' : 'none';
-  if (panelEms)   panelEms.style.display   = isEms   ? 'block' : 'none';
+  // if (panelEms)   panelEms.style.display   = isEms   ? 'block' : 'none';
 
   const tabPunch = document.getElementById('tabNavPunch') || DOM.tabNavPunch;
   const tabHotel = document.getElementById('tabNavHotel') || DOM.tabNavHotel;
-  const tabEms   = document.getElementById('tabNavEms');
+  // const tabEms   = document.getElementById('tabNavEms');
 
   if (tabPunch) {
     tabPunch.classList.toggle('active', isPunch);
@@ -1954,18 +1955,20 @@ function switchEmployeeView(viewName) {
     tabHotel.classList.toggle('active', isHotel);
     tabHotel.setAttribute('aria-selected', isHotel ? 'true' : 'false');
   }
+  /*
   if (tabEms) {
     tabEms.classList.toggle('active', isEms);
     tabEms.setAttribute('aria-selected', isEms ? 'true' : 'false');
   }
+  */
 
   const bnavPunch = document.getElementById('bnavToday') || DOM.bnavToday;
   const bnavHotel = document.getElementById('bnavHotel') || DOM.bnavHotel;
-  const bnavEms   = document.getElementById('bnavEms');
+  // const bnavEms   = document.getElementById('bnavEms');
 
   if (bnavPunch) bnavPunch.classList.toggle('active', isPunch);
   if (bnavHotel) bnavHotel.classList.toggle('active', isHotel);
-  if (bnavEms)   bnavEms.classList.toggle('active', isEms);
+  // if (bnavEms)   bnavEms.classList.toggle('active', isEms);
 
   if (isHotel) {
     renderHotelStayPage();
@@ -1974,26 +1977,29 @@ function switchEmployeeView(viewName) {
         hotelLeafletMap.invalidateSize();
       }
     }, 200);
-  } else if (isEms) {
+  }
+  /*
+  else if (isEms) {
     if (typeof window.renderEmployeeEmsPage === 'function') {
       window.renderEmployeeEmsPage();
     }
   }
+  */
 }
 
 window.switchEmployeeView = switchEmployeeView;
 
 const tabPunchEl = document.getElementById('tabNavPunch') || DOM.tabNavPunch;
 const tabHotelEl = document.getElementById('tabNavHotel') || DOM.tabNavHotel;
-const tabEmsEl   = document.getElementById('tabNavEms');
+// const tabEmsEl   = document.getElementById('tabNavEms');
 const bnavHotelEl = document.getElementById('bnavHotel') || DOM.bnavHotel;
-const bnavEmsEl   = document.getElementById('bnavEms');
+// const bnavEmsEl   = document.getElementById('bnavEms');
 
 if (tabPunchEl) tabPunchEl.addEventListener('click', () => switchEmployeeView('punch'));
 if (tabHotelEl) tabHotelEl.addEventListener('click', () => switchEmployeeView('hotel'));
-if (tabEmsEl)   tabEmsEl.addEventListener('click', () => switchEmployeeView('ems'));
+// if (tabEmsEl)   tabEmsEl.addEventListener('click', () => switchEmployeeView('ems'));
 if (bnavHotelEl) bnavHotelEl.addEventListener('click', () => switchEmployeeView('hotel'));
-if (bnavEmsEl)   bnavEmsEl.addEventListener('click', () => switchEmployeeView('ems'));
+// if (bnavEmsEl)   bnavEmsEl.addEventListener('click', () => switchEmployeeView('ems'));
 
 let hotelLeafletMap = null;
 let hotelGpsMarker = null;
