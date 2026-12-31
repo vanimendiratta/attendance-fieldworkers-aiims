@@ -15,6 +15,35 @@ const { STATE_DISTRICTS_MAP, getDistrictsForState, normalizeStateName } = requir
  */
 class TeamService {
   /**
+   * Ensure a deterministic Central Team exists for main organization HQ staff.
+   * Idempotent via ON CONFLICT (id) DO NOTHING.
+   * @returns {Promise<Object|null>}
+   */
+  async ensureCentralTeam(employerId) {
+    if (!employerId) return null;
+    const hash = crypto
+      .createHash('sha1')
+      .update(`${employerId}|CENTRAL_TEAM`)
+      .digest('hex')
+      .slice(0, 10)
+      .toUpperCase();
+    const autoId = `TEAM-CENTRAL-${hash}`;
+    const orgRes = await query('SELECT office_name, name FROM organizations WHERE id = $1', [employerId]);
+    const officeName = (orgRes.rows && orgRes.rows[0] && (orgRes.rows[0].office_name || orgRes.rows[0].name)) || 'AIIMS, New Delhi';
+    const now = new Date().toISOString();
+
+    await query(
+      `INSERT INTO teams (id, employer_id, name, state, district, description, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO NOTHING`,
+      [autoId, employerId, 'Central Team', 'Central Team', officeName, `Main organization HQ team (${officeName})`, now]
+    );
+
+    const res = await query('SELECT * FROM teams WHERE id = $1', [autoId]);
+    return res.rows && res.rows[0] ? res.rows[0] : null;
+  }
+
+  /**
    * Ensure an automatic regional team exists for a given (employer, state, district) pair.
    * Never overwrites manually created teams.
    * @returns {Promise<Object|null>}
@@ -79,6 +108,7 @@ class TeamService {
     let assigned = 0;
 
     try {
+      await this.ensureCentralTeam(employerId);
       const locRes = await query(
         `SELECT DISTINCT state, district FROM (
            SELECT state, district FROM employees

@@ -97,7 +97,8 @@ test('syncAutoTeamsFromLocations auto-creates regional teams, preserves manual t
   const first = await teamService.syncAutoTeamsFromLocations('ORG-001');
   const second = await teamService.syncAutoTeamsFromLocations('ORG-001');
 
-  assert.equal(teams.length, 5); // 1 manual + 4 auto-created
+  assert.equal(teams.length, 6); // 1 manual + 1 Central Team + 4 auto-created district teams
+  assert.ok(teams.some((tm) => tm.name === 'Central Team' && tm.state === 'Central Team'));
   assert.equal(first.assigned, 4); // EMP-1, EMP-2, EMP-4, EMP-5
   assert.equal(second.assigned, 0);
 

@@ -360,7 +360,10 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
 
     let newState = current.state;
     let newDistrict = current.district;
-    if (req.body.state !== undefined) {
+    if (req.body.is_central_team === true) {
+      newState = 'Central Team';
+      newDistrict = null;
+    } else if (req.body.state !== undefined) {
       if (req.body.state && String(req.body.state).trim()) {
         const stateCheck = validateStateAndDistrict(req.body.state, req.body.district !== undefined ? req.body.district : current.district);
         if (!stateCheck.valid) {
@@ -386,7 +389,17 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
     }
 
     let resolvedTeam = newTeam;
-    if (!resolvedTeam && newState && newDistrict) {
+    if (req.body.is_central_team === true) {
+      const centralTeam = await teamService.ensureCentralTeam(employerId);
+      if (centralTeam) {
+        newState = centralTeam.state;
+        newDistrict = centralTeam.district;
+        resolvedTeam = centralTeam.id;
+      }
+    } else if (req.body.is_central_team === false && current.state === 'Central Team' && newState && newDistrict && newState !== 'Central Team') {
+      const autoTeam = await teamService.ensureAutoTeamForLocation(employerId, newState, newDistrict).catch(() => null);
+      resolvedTeam = autoTeam ? autoTeam.id : null;
+    } else if (!resolvedTeam && newState && newDistrict) {
       const autoTeam = await teamService.ensureAutoTeamForLocation(employerId, newState, newDistrict).catch(() => null);
       if (autoTeam) resolvedTeam = autoTeam.id;
     }

@@ -2372,10 +2372,16 @@ function bindEditEmployeeModal() {
   const btnClose = document.getElementById('btnCloseEditEmployeeModal');
   const btnCancel = document.getElementById('btnCancelEditEmployee');
   const stateSelect = document.getElementById('editEmpState');
+  const centralChk = document.getElementById('editEmpCentralTeam');
 
   if (stateSelect) {
     stateSelect.addEventListener('change', () => {
       populateEditEmpDistrictOptions(stateSelect.value, '');
+    });
+  }
+  if (centralChk) {
+    centralChk.addEventListener('change', () => {
+      syncEditEmpCentralTeamState(centralChk.checked);
     });
   }
 
@@ -2406,11 +2412,16 @@ function bindEditEmployeeModal() {
         designation: document.getElementById('editEmpDesig').value.trim()
       };
 
-      const stateVal = document.getElementById('editEmpState').value.trim();
-      const districtVal = document.getElementById('editEmpDistrict').value.trim();
-      if (stateVal || districtVal) {
-        payload.state = stateVal;
-        payload.district = districtVal;
+      const isCentral = Boolean(document.getElementById('editEmpCentralTeam')?.checked);
+      payload.is_central_team = isCentral;
+
+      if (!isCentral) {
+        const stateVal = document.getElementById('editEmpState').value.trim();
+        const districtVal = document.getElementById('editEmpDistrict').value.trim();
+        if (stateVal || districtVal) {
+          payload.state = stateVal;
+          payload.district = districtVal;
+        }
       }
 
       const newPass = document.getElementById('editEmpPassword').value.trim();
@@ -2454,6 +2465,19 @@ function bindEditEmployeeModal() {
   }
 }
 
+function syncEditEmpCentralTeamState(isCentral) {
+  const stateEl = document.getElementById('editEmpState');
+  const distEl = document.getElementById('editEmpDistrict');
+  if (stateEl) {
+    stateEl.disabled = Boolean(isCentral);
+    stateEl.style.opacity = isCentral ? '0.6' : '1';
+  }
+  if (distEl) {
+    distEl.disabled = Boolean(isCentral) || distEl.options.length <= 1;
+    distEl.style.opacity = isCentral ? '0.6' : '1';
+  }
+}
+
 window.handleEditEmployee = function(empId, currentName, currentDept, currentDesig) {
   bindEditEmployeeModal();
 
@@ -2461,12 +2485,22 @@ window.handleEditEmployee = function(empId, currentName, currentDept, currentDes
     ? cachedEmployeesList.find((item) => item.id === empId)
     : null;
 
+  const isCentral = Boolean(
+    cached && (
+      String(cached.state || '').trim().toLowerCase() === 'central team' ||
+      String(cached.team_name || '').trim().toLowerCase() === 'central team'
+    )
+  );
+
   document.getElementById('editEmpId').value = empId || '';
   document.getElementById('editEmpIdBadge').textContent = empId || '';
   document.getElementById('editEmpName').value = fmtPersonName(currentName || (cached && cached.name) || '');
   document.getElementById('editEmpDept').value = currentDept || (cached && cached.department) || 'CDER';
   document.getElementById('editEmpDesig').value = currentDesig || (cached && cached.designation) || '';
-  populateEditEmpStateOptions((cached && cached.state) || '', (cached && cached.district) || '');
+  const centralChk = document.getElementById('editEmpCentralTeam');
+  if (centralChk) centralChk.checked = isCentral;
+  populateEditEmpStateOptions(isCentral ? '' : ((cached && cached.state) || ''), isCentral ? '' : ((cached && cached.district) || ''));
+  syncEditEmpCentralTeamState(isCentral);
   document.getElementById('editEmpPassword').value = '';
 
   const errEl = document.getElementById('editEmployeeError');
