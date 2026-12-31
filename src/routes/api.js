@@ -382,11 +382,17 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
       }
     }
 
+    let resolvedTeam = newTeam;
+    if (!resolvedTeam && newState && newDistrict) {
+      const autoTeam = await teamService.ensureAutoTeamForLocation(employerId, newState, newDistrict).catch(() => null);
+      if (autoTeam) resolvedTeam = autoTeam.id;
+    }
+
     await query(
       `UPDATE employees
        SET name = $1, department = $2, designation = $3, team_id = $4, is_active = $5, state = $6, district = $7, password = $8, updated_at = $9
        WHERE id = $10 AND employer_id = $11`,
-      [newName, newDept, newDesig, newTeam, newActive, newState, newDistrict, newPasswordHash, new Date().toISOString(), empId, employerId]
+      [newName, newDept, newDesig, resolvedTeam, newActive, newState, newDistrict, newPasswordHash, new Date().toISOString(), empId, employerId]
     );
 
     if (passwordChanged) {
@@ -813,6 +819,12 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
 
     const hashedPassword = authService.hashPassword(password);
 
+    let effectiveTeamId = teamId || null;
+    if (!effectiveTeamId && finalState && finalDistrict) {
+      const autoTeam = await teamService.ensureAutoTeamForLocation(effectiveOrgId, finalState, finalDistrict).catch(() => null);
+      if (autoTeam) effectiveTeamId = autoTeam.id;
+    }
+
     const quotaAllowed = await authService.signupCreationRateLimiter.isAllowed(creationIpKey);
     if (!quotaAllowed) {
       const currentQuota = await authService.signupCreationRateLimiter.checkStatus(creationIpKey);
@@ -833,7 +845,7 @@ router.post('/auth/employee/signup', authService.rateLimitMiddleware(authService
           designation ? designation.trim() : 'PRS-1',
           '1234', hashedPassword,
           null, descriptorToSave, hasFaceEnrolled,
-          1, 0, teamId, finalState || null, finalDistrict || null, now
+          1, 0, effectiveTeamId, finalState || null, finalDistrict || null, now
         ]
       );
     } catch (dbErr) {

@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto                                 = require('crypto');
 const { query }                              = require('../db/database');
 const { STATE_DISTRICTS_MAP, getDistrictsForState, normalizeStateName } = require('../data/india_states_districts');
 
@@ -14,10 +15,130 @@ const { STATE_DISTRICTS_MAP, getDistrictsForState, normalizeStateName } = requir
  */
 class TeamService {
   /**
+   * Ensure an automatic regional team exists for a given (employer, state, district) pair.
+   * Never overwrites manually created teams.
+   * @returns {Promise<Object|null>}
+   */
+  async ensureAutoTeamForLocation(employerId, rawState, rawDistrict) {
+    if (!employerId || !rawState || !rawDistrict) return null;
+    const stateTrim = String(rawState).trim();
+    const distTrim = String(rawDistrict).trim();
+    if (!stateTrim || !distTrim || stateTrim.toLowerCase() === 'unassigned' || distTrim.toLowerCase() === 'unassigned') {
+      return null;
+    }
+
+    const canonicalState = normalizeStateName(stateTrim) || stateTrim;
+    const validDistricts = getDistrictsForState(canonicalState);
+    const matchedDist = validDistricts.find((d) => d.toLowerCase() === distTrim.toLowerCase()) || distTrim;
+
+    // 1. Reuse existing team for this (employer, state, district) if one already exists
+    const existingRes = await query(
+      `SELECT * FROM teams
+        WHERE employer_id = $1
+          AND LOWER(state) = LOWER($2)
+          AND LOWER(district) = LOWER($3)
+        ORDER BY created_at ASC
+        LIMIT 1`,
+      [employerId, canonicalState, matchedDist]
+    );
+    if (existingRes.rows && existingRes.rows.length > 0) {
+      return existingRes.rows[0];
+    }
+
+    // 2. Create deterministic auto-managed team (idempotent via ON CONFLICT DO NOTHING)
+    const hash = crypto
+      .createHash('sha1')
+      .update(`${employerId}|${canonicalState.toLowerCase()}|${matchedDist.toLowerCase()}`)
+      .digest('hex')
+      .slice(0, 10)
+      .toUpperCase();
+    const autoId = `TEAM-AUTO-${hash}`;
+    const teamName = `${matchedDist} Team`;
+    const description = `Auto-managed regional team for ${matchedDist}, ${canonicalState}`;
+    const now = new Date().toISOString();
+
+    await query(
+      `INSERT INTO teams (id, employer_id, name, state, district, description, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO NOTHING`,
+      [autoId, employerId, teamName, canonicalState, matchedDist, description, now]
+    );
+
+    const createdRes = await query('SELECT * FROM teams WHERE id = $1', [autoId]);
+    return createdRes.rows[0] || null;
+  }
+
+  /**
+   * Automatically synchronize teams from distinct employee & attendance (state, district) pairs.
+   * Only assigns employees/attendance records whose team_id is currently NULL so manual assignments stay untouched.
+   * @returns {Promise<{created: number, assigned: number}>}
+   */
+  async syncAutoTeamsFromLocations(employerId) {
+    if (!employerId) return { created: 0, assigned: 0 };
+    let created = 0;
+    let assigned = 0;
+
+    try {
+      const locRes = await query(
+        `SELECT DISTINCT state, district FROM (
+           SELECT state, district FROM employees
+            WHERE employer_id = $1 AND state IS NOT NULL AND district IS NOT NULL
+              AND TRIM(state) <> '' AND TRIM(district) <> ''
+           UNION
+           SELECT state, district FROM attendance
+            WHERE employer_id = $1 AND state IS NOT NULL AND district IS NOT NULL
+              AND TRIM(state) <> '' AND TRIM(district) <> ''
+         ) AS locs`,
+        [employerId]
+      );
+
+      const seen = new Set();
+      for (const row of locRes.rows || []) {
+        const key = `${String(row.state).trim().toLowerCase()}|${String(row.district).trim().toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const team = await this.ensureAutoTeamForLocation(employerId, row.state, row.district);
+        if (!team) continue;
+        if (String(team.id || '').startsWith('TEAM-AUTO-')) created++;
+
+        // Link unassigned employees matching this state & district
+        const empUpdate = await query(
+          `UPDATE employees
+              SET team_id = $1
+            WHERE employer_id = $2
+              AND (team_id IS NULL OR TRIM(team_id) = '')
+              AND LOWER(state) = LOWER($3)
+              AND LOWER(district) = LOWER($4)`,
+          [team.id, employerId, team.state, team.district]
+        );
+        assigned += (empUpdate && empUpdate.rowCount) ? empUpdate.rowCount : 0;
+
+        // Link unassigned attendance records matching this state & district
+        await query(
+          `UPDATE attendance
+              SET team_id = $1
+            WHERE employer_id = $2
+              AND (team_id IS NULL OR TRIM(team_id) = '')
+              AND LOWER(state) = LOWER($3)
+              AND LOWER(district) = LOWER($4)`,
+          [team.id, employerId, team.state, team.district]
+        ).catch(() => {});
+      }
+    } catch (err) {
+      console.warn('[TEAM_SERVICE] Auto-sync warning:', err.message);
+    }
+
+    return { created, assigned };
+  }
+
+  /**
    * List all teams for an employer, optionally filtered by state and district.
+   * Automatically creates/links regional teams from active States & Districts first.
    * @returns {Promise<Array>}
    */
   async listTeams(employerId, filterState = null, filterDistrict = null) {
+    await this.syncAutoTeamsFromLocations(employerId);
     const params = [employerId];
     let sql = `
       SELECT t.*,
@@ -139,6 +260,7 @@ class TeamService {
    * @returns {Promise<Object>}
    */
   async getMultiStateAttendanceMatrix(employerId, dateStr = null) {
+    await this.syncAutoTeamsFromLocations(employerId);
     const targetDate = dateStr || new Date().toISOString().slice(0, 10);
 
     const rowsResult = await query(
