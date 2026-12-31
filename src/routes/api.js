@@ -1021,12 +1021,64 @@ router.post('/auth/employer/login', authService.rateLimitMiddleware(authService.
     const employer = orgRes.rows[0];
     if (!employer) return res.status(401).json({ success: false, error: 'Invalid Employer Admin credentials.' });
 
-    const usernameMatch = employer.admin_username && employer.admin_username.toLowerCase() === String(admin_username).trim().toLowerCase();
-    const passwordMatch = authService.verifyPassword(String(admin_password), employer.admin_password);
+    const cleanUsername = String(admin_username).trim();
+    const usernameMatch = employer.admin_username && employer.admin_username.toLowerCase() === cleanUsername.toLowerCase();
+    const passwordMatch = usernameMatch && authService.verifyPassword(String(admin_password), employer.admin_password);
 
     if (!usernameMatch || !passwordMatch) {
-      attendanceService.logAudit('ADMIN_AUTH_FAILED', null, employer.id, 'EMPLOYER_LOGIN', 'BLOCKED', { admin_username }, clientIp, userAgent);
-      return res.status(401).json({ success: false, error: 'Invalid Employer Admin credentials.' });
+      // Check delegated read-only verifier accounts in admin_accounts
+      const acctRes = await query(
+        `SELECT * FROM admin_accounts
+          WHERE employer_id = $1
+            AND (LOWER(username) = LOWER($2) OR LOWER(email) = LOWER($2))
+          LIMIT 1`,
+        [employer.id, cleanUsername]
+      );
+      const acct = acctRes.rows[0];
+      const acctPwdOk = acct && acct.is_active && authService.verifyPassword(String(admin_password), acct.password_hash);
+
+      if (!acctPwdOk) {
+        attendanceService.logAudit('ADMIN_AUTH_FAILED', null, employer.id, 'EMPLOYER_LOGIN', 'BLOCKED', { admin_username: cleanUsername }, clientIp, userAgent);
+        return res.status(401).json({ success: false, error: 'Invalid Employer Admin credentials.' });
+      }
+
+      const role = acct.role || 'readonly_verifier';
+      const permissions = String(acct.permissions || 'attendance:read,hotel_stays:read,timesheets:read')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const isReadOnly = role === 'readonly_verifier';
+
+      attendanceService.logAudit('ADMIN_LOGIN_SUCCESS', null, employer.id, 'DELEGATED_ADMIN_LOGIN', 'SUCCESS', { admin_username: acct.username, role }, clientIp, userAgent);
+
+      const session = await sessionService.acquireSessionForLogin({
+        sessionType: 'admin',
+        userId: acct.username,
+        employerId: employer.id,
+        clientIp,
+        userAgent,
+        presentedTokens: collectPresentedTokens(req)
+      });
+
+      setSessionCookie(res, req, session.token);
+      const safeEmployer = sanitizeOrganization(employer);
+      return res.json({
+        success: true,
+        token: session.token,
+        message: `Authenticated as ${acct.display_name} (${isReadOnly ? 'Read-Only Verifier' : role})`,
+        employer: safeEmployer,
+        admin_session: {
+          token: session.token,
+          employer_id: employer.id,
+          admin_username: acct.username,
+          display_name: acct.display_name,
+          email: acct.email,
+          role,
+          permissions,
+          is_readonly: isReadOnly,
+          authenticated_at: new Date().toISOString()
+        }
+      });
     }
 
     // Check account lockout
@@ -1620,7 +1672,7 @@ router.post('/auth/logout', async (req, res) => {
 });
 
 router.get('/auth/session/status', requireAuthenticatedUser, (req, res) => {
-  res.json({
+  const payload = {
     success: true,
     authenticated: true,
     sessionType: req.userType,
@@ -1628,7 +1680,14 @@ router.get('/auth/session/status', requireAuthenticatedUser, (req, res) => {
     expiresAt: req.session.expires_at,
     lastActivity: req.session.last_activity,
     code: 'SESSION_VALID'
-  });
+  };
+  if (req.userType === 'admin' && req.admin) {
+    payload.role = req.admin.role || 'super_admin';
+    payload.permissions = req.admin.permissions || ['*'];
+    payload.isReadOnly = Boolean(req.admin.isReadOnly);
+    payload.displayName = req.admin.displayName || req.admin.username;
+  }
+  res.json(payload);
 });
 
 // ---------------------------------------------------------------------------

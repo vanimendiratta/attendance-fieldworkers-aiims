@@ -76,7 +76,49 @@ function initSidebarNav() {
   });
 }
 
+const READONLY_ALLOWED_VIEWS = ['viewAttendance', 'viewHotelStays', 'viewTimesheets'];
+
+function isReadOnlyAdmin() {
+  return Boolean(currentEmployerSession && (currentEmployerSession.is_readonly || currentEmployerSession.role === 'readonly_verifier'));
+}
+
+function applyAdminRoleUI() {
+  const readOnly = isReadOnlyAdmin();
+  const navLinks = document.querySelectorAll('.nav-link[data-view]');
+  navLinks.forEach((link) => {
+    const viewId = link.getAttribute('data-view');
+    const li = link.closest('li');
+    const allowed = !readOnly || READONLY_ALLOWED_VIEWS.includes(viewId);
+    if (li) li.style.display = allowed ? '' : 'none';
+    else link.style.display = allowed ? '' : 'none';
+  });
+
+  // Hide Administration sidebar group when read-only
+  const navGroups = document.querySelectorAll('.sidebar-nav > div');
+  navGroups.forEach((group) => {
+    const label = group.querySelector('.nav-group-label');
+    if (label && label.textContent.trim().toLowerCase() === 'administration') {
+      group.style.display = readOnly ? 'none' : '';
+    }
+  });
+
+  // Hide mutating buttons
+  const emailBtn = document.getElementById('btnEmailAttendanceBackup');
+  if (emailBtn) emailBtn.style.display = readOnly ? 'none' : 'inline-flex';
+  const drawerDeleteBtn = document.getElementById('btnDrawerDeleteAttendance');
+  if (drawerDeleteBtn) drawerDeleteBtn.style.display = readOnly ? 'none' : '';
+
+  // Update sidebar role label
+  const roleLabelEl = document.querySelector('.admin-profile-pill > div > div:nth-child(2)');
+  if (roleLabelEl) {
+    roleLabelEl.textContent = readOnly ? 'Read-Only Verifier' : 'Administrator';
+  }
+}
+
 function switchView(viewId, targetParam) {
+  if (isReadOnlyAdmin() && !READONLY_ALLOWED_VIEWS.includes(viewId)) {
+    viewId = 'viewAttendance';
+  }
   document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
   const activeLink = document.querySelector(`.nav-link[data-view="${viewId}"]`);
   if (activeLink) activeLink.classList.add('active');
@@ -192,6 +234,14 @@ async function initAuth() {
             }
           });
           if (res.ok) {
+            const statusData = await res.json().catch(() => null);
+            if (statusData && statusData.sessionType === 'admin') {
+              currentEmployerSession.role = statusData.role || currentEmployerSession.role || 'super_admin';
+              currentEmployerSession.permissions = statusData.permissions || currentEmployerSession.permissions || ['*'];
+              currentEmployerSession.is_readonly = Boolean(statusData.isReadOnly);
+              if (statusData.displayName) currentEmployerSession.display_name = statusData.displayName;
+              localStorage.setItem('apex_employer_admin_session', JSON.stringify(currentEmployerSession));
+            }
             setupLoggedInAdmin(currentEmployerSession);
             return;
           }
@@ -332,7 +382,7 @@ async function handleAdminLogout() {
 function setupLoggedInAdmin(session) {
   document.getElementById('sidebarOrgName').textContent = session.employer.name;
   document.getElementById('headerOrgName').textContent = `${session.employer.name} (${session.employer.id})`;
-  const adminDisplayRaw = String(session.admin_username || '').trim();
+  const adminDisplayRaw = String(session.display_name || session.admin_username || '').trim();
   const adminDisplayLabel = adminDisplayRaw.includes('_') ? adminDisplayRaw : fmtPersonName(adminDisplayRaw);
   const adminGreetingLabel = fmtAdminGreeting(adminDisplayRaw);
   document.getElementById('sidebarAdminUser').textContent = adminDisplayLabel;
@@ -341,6 +391,8 @@ function setupLoggedInAdmin(session) {
   const now = new Date();
   document.getElementById('greetingHeadline').textContent = `Good ${getTimeOfDay()}, ${adminGreetingLabel}`;
   document.getElementById('greetingDate').textContent = `${now.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${session.employer.office_name}`;
+
+  applyAdminRoleUI();
 
   if (window.SessionTimeoutManager) {
     window.SessionTimeoutManager.init({
@@ -357,6 +409,19 @@ function setupLoggedInAdmin(session) {
       }
     });
     window.SessionTimeoutManager.resetTimer();
+  }
+
+  if (isReadOnlyAdmin()) {
+    if (window.location.hash) {
+      handleHashRoute();
+      const activePanel = document.querySelector('.admin-view-panel[style*="display: block"]');
+      if (!activePanel || !READONLY_ALLOWED_VIEWS.includes(activePanel.id)) {
+        switchView('viewAttendance');
+      }
+    } else {
+      switchView('viewAttendance');
+    }
+    return;
   }
 
   loadDashboardData();
@@ -1196,15 +1261,15 @@ function renderAttendanceDailyRow(r, dateStr, isInsideDedicatedTeamGroup = false
           <button class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); openAttendanceDrawer('${r.id}')" title="Inspect full audit drawer">
             View
           </button>
-          <button class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); openAlterAttendanceModal('${escapeHtml(r.employee_id)}', '${escapeHtml(dateStr)}', '${r.id}')" title="Alter attendance details">
+          ${isReadOnlyAdmin() ? '' : `<button class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); openAlterAttendanceModal('${escapeHtml(r.employee_id)}', '${escapeHtml(dateStr)}', '${r.id}')" title="Alter attendance details">
             Alter
-          </button>
+          </button>`}
           <button class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); openPersonTimesheet('${escapeHtml(r.employee_id)}')" title="View cumulative timesheet for this employee">
             Timesheet
           </button>
-          <button class="btn btn-danger" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); handleDeleteAttendance('${r.id}', '${escapeHtml(fmtPersonName(r.employee_name))}')" title="Delete attendance record">
+          ${isReadOnlyAdmin() ? '' : `<button class="btn btn-danger" style="padding: 3px 8px; font-size: 11px;" onclick="event.stopPropagation(); handleDeleteAttendance('${r.id}', '${escapeHtml(fmtPersonName(r.employee_name))}')" title="Delete attendance record">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-          </button>
+          </button>`}
         </div>
       </td>
     </tr>

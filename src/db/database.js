@@ -327,7 +327,24 @@ async function ensureSchema() {
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             CONSTRAINT admin_recovery_codes_pkey PRIMARY KEY (id)
         )`,
-        `CREATE INDEX IF NOT EXISTS idx_recovery_codes_employer ON admin_recovery_codes (employer_id)`
+        `CREATE INDEX IF NOT EXISTS idx_recovery_codes_employer ON admin_recovery_codes (employer_id)`,
+        `CREATE TABLE IF NOT EXISTS admin_accounts (
+            id TEXT NOT NULL,
+            employer_id TEXT NOT NULL,
+            username TEXT NOT NULL,
+            email TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'readonly_verifier',
+            permissions TEXT NOT NULL DEFAULT 'attendance:read,hotel_stays:read,timesheets:read',
+            password_hash TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT admin_accounts_pkey PRIMARY KEY (id),
+            CONSTRAINT admin_accounts_employer_username_key UNIQUE (employer_id, username),
+            CONSTRAINT admin_accounts_employer_email_key UNIQUE (employer_id, email)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_admin_accounts_employer_active ON admin_accounts (employer_id, is_active)`
       ];
 
       for (const stmt of statements) {
@@ -569,7 +586,42 @@ async function initSeed() {
     CREATE INDEX IF NOT EXISTS idx_employee_leaves_status ON employee_leaves(status);
   `);
 
-  console.log('[DB] Seed complete with official holidays, hotel stay tracking, and leaves roster.');
+  // Seed delegated read-only verifier admin accounts (DEO & Project Managers)
+  const readOnlyAdmins = [
+    {
+      id: 'ADM-RO-SAKSHI',
+      email: 'sakshicder@gmail.com',
+      displayName: 'Sakshi',
+      envPwd: process.env.ADMIN_PWD_SAKSHI,
+      defaultHash: 'scrypt$f3966a2d47722dbb8742f2ad2f0bb251$ebb9987bec82e1662751ec1970681b89f9e033665497bd47df7befd90b784736059f88b148ed37e723ae79b7869b9edcc97b6d47fd43a6b75054372a0177abc4'
+    },
+    {
+      id: 'ADM-RO-AADITYA',
+      email: 'aadityacder@gmail.com',
+      displayName: 'Aaditya',
+      envPwd: process.env.ADMIN_PWD_AADITYA,
+      defaultHash: 'scrypt$c0d81d27613cacaac5651848b0b5d455$2a84275e65b34ee85cef9716d64f7bb0c26c62cc5726c3babb1694a6a87b671b9aa73fbbfe9c16e382104ace0b336b812ae1be346e59e18f48a937b2fb8cb878'
+    },
+    {
+      id: 'ADM-RO-NAVEEN',
+      email: 'naveencder1@gmail.com',
+      displayName: 'Naveen',
+      envPwd: process.env.ADMIN_PWD_NAVEEN,
+      defaultHash: 'scrypt$ac5da38b5cfc972d2d5246c01ee36d51$bc536b0265d44eaa58b77e02799acc028649fde4b0661a3d8fc9c62672e7de1eb64b9c9ef53b0bd548bf8f6aa2ebb9afa62a10c571e0e862030c08430272f4b1'
+    }
+  ];
+
+  for (const acct of readOnlyAdmins) {
+    const pwdHash = acct.envPwd ? hashPassword(String(acct.envPwd)) : acct.defaultHash;
+    await query(
+      `INSERT INTO admin_accounts (id, employer_id, username, email, display_name, role, permissions, password_hash, is_active)
+       VALUES ($1, $2, $3, $4, $5, 'readonly_verifier', 'attendance:read,hotel_stays:read,timesheets:read', $6, 1)
+       ON CONFLICT (employer_id, username) DO NOTHING`,
+      [acct.id, orgId, acct.email, acct.email, acct.displayName, pwdHash]
+    );
+  }
+
+  console.log('[DB] Seed complete with official holidays, hotel stay tracking, leaves roster, and read-only verifier admins.');
 }
 
 // ---------------------------------------------------------------------------

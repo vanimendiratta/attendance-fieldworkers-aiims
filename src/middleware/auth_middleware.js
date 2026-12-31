@@ -166,6 +166,111 @@ async function requireAuthenticatedEmployee(req, res, next) {
   }
 }
 
+const READONLY_VERIFIER_ROLE = 'readonly_verifier';
+const READONLY_DEFAULT_PERMISSIONS = ['attendance:read', 'hotel_stays:read', 'timesheets:read'];
+
+function parsePermissions(raw) {
+  if (Array.isArray(raw)) return raw.map((p) => String(p).trim()).filter(Boolean);
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(',').map((p) => p.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function getRequestApiPath(req) {
+  const raw = req.originalUrl || req.url || req.path || '';
+  const pathOnly = raw.split('?')[0];
+  const apiIdx = pathOnly.indexOf('/api/');
+  if (apiIdx !== -1) return pathOnly.slice(apiIdx + 4); // starts with '/'
+  if (pathOnly.startsWith('/')) return pathOnly;
+  return `/${pathOnly}`;
+}
+
+function isReadOnlyAdminRequestAllowed(req) {
+  const method = String(req.method || 'GET').toUpperCase();
+  const apiPath = getRequestApiPath(req);
+
+  // Allow logout and session check
+  if (method === 'POST' && apiPath === '/auth/logout') return true;
+  if (method === 'GET' && apiPath === '/auth/session/status') return true;
+
+  // Strictly block all other mutating methods for read-only verifiers
+  if (method !== 'GET' && method !== 'HEAD') return false;
+
+  // Exact read-only allowlist (Attendance, Hotel Stays, Timesheets, Photos, filter lookups)
+  const allowedPatterns = [
+    /^\/admin\/hotel-stays\/?$/,
+    /^\/admin\/hotel-stays\/export\.csv$/,
+    /^\/admin\/employees\/[^/]+\/hotel-stays\/?$/,
+    /^\/admin\/attendance\/?$/,
+    /^\/admin\/attendance\/export\.csv$/,
+    /^\/admin\/attendance\/[^/]+$/,
+    /^\/admin\/employees\/[^/]+\/timesheet\/?$/,
+    /^\/admin\/employees\/[^/]+\/timesheet\/export\.csv$/,
+    /^\/admin\/holidays\/?$/,
+    /^\/employees\/?$/,
+    /^\/teams\/?$/,
+    /^\/attendance\/photo\/?$/,
+    /^\/attendance\/photo-signed-url\/?$/,
+    /^\/attendance\/[^/]+\/photo\/[^/]+\/?$/,
+    /^\/attendance\/[^/]+\/photo-signed-url\/?$/,
+    /^\/organization\/?$/,
+    /^\/config\/?$/,
+    /^\/locations\//,
+    /^\/health\/?$/
+  ];
+
+  // Explicitly block attendance matrix if accessed outside attendance verification scope
+  if (apiPath === '/admin/attendance/matrix') return false;
+
+  return allowedPatterns.some((re) => re.test(apiPath));
+}
+
+async function resolveAdminIdentity(session, employer) {
+  const primaryUsername = employer.admin_username ? String(employer.admin_username).trim() : '';
+  const sessionUser = session.user_id ? String(session.user_id).trim() : '';
+
+  if (primaryUsername && sessionUser.toLowerCase() === primaryUsername.toLowerCase()) {
+    return {
+      username: primaryUsername,
+      displayName: primaryUsername,
+      email: null,
+      role: 'super_admin',
+      permissions: ['*'],
+      isReadOnly: false,
+      employer_id: employer.id
+    };
+  }
+
+  const acctRes = await query(
+    `SELECT id, username, email, display_name, role, permissions, is_active
+       FROM admin_accounts
+      WHERE employer_id = $1
+        AND (LOWER(username) = LOWER($2) OR LOWER(email) = LOWER($2))
+      LIMIT 1`,
+    [employer.id, sessionUser]
+  );
+  const acct = acctRes.rows[0];
+  if (!acct || !acct.is_active) {
+    return null;
+  }
+
+  const role = acct.role || READONLY_VERIFIER_ROLE;
+  const permissions = parsePermissions(acct.permissions);
+  const isReadOnly = role === READONLY_VERIFIER_ROLE;
+
+  return {
+    id: acct.id,
+    username: acct.username,
+    displayName: acct.display_name || acct.username,
+    email: acct.email,
+    role,
+    permissions: permissions.length > 0 ? permissions : (isReadOnly ? READONLY_DEFAULT_PERMISSIONS : []),
+    isReadOnly,
+    employer_id: employer.id
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Middleware: Require an active Employer Administrator session
 // ---------------------------------------------------------------------------
@@ -222,9 +327,26 @@ async function requireAuthenticatedAdmin(req, res, next) {
       });
     }
 
+    const adminIdentity = await resolveAdminIdentity(session, employer);
+    if (!adminIdentity) {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: Administrator account is inactive or no longer authorized.',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    if (adminIdentity.isReadOnly && !isReadOnlyAdminRequestAllowed(req)) {
+      return res.status(403).json({
+        success: false,
+        code: 'READ_ONLY_FORBIDDEN',
+        error: 'Forbidden: This account has read-only access limited to Attendance, Hotel Stays, and Timesheets.'
+      });
+    }
+
     const { admin_password: _, ...safeEmployer } = employer;
     req.session    = session;
-    req.admin      = { username: session.user_id, employer_id: employer.id, employer: safeEmployer };
+    req.admin      = { ...adminIdentity, employer: safeEmployer };
     req.employerId = employer.id;
     next();
   } catch (err) {
@@ -291,8 +413,19 @@ async function requireAuthenticatedUser(req, res, next) {
       if (!employer) {
         return res.status(403).json({ success: false, error: 'Forbidden: Organization not found.' });
       }
+      const adminIdentity = await resolveAdminIdentity(session, employer);
+      if (!adminIdentity) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Administrator account is inactive or unauthorized.' });
+      }
+      if (adminIdentity.isReadOnly && !isReadOnlyAdminRequestAllowed(req)) {
+        return res.status(403).json({
+          success: false,
+          code: 'READ_ONLY_FORBIDDEN',
+          error: 'Forbidden: This account has read-only access limited to Attendance, Hotel Stays, and Timesheets.'
+        });
+      }
       req.session    = session;
-      req.admin      = { username: session.user_id, employer_id: employer.id };
+      req.admin      = adminIdentity;
       req.employerId = employer.id;
       req.userType   = 'admin';
       return next();
@@ -314,5 +447,8 @@ module.exports = {
   extractAllCookieTokens,
   requireAuthenticatedEmployee,
   requireAuthenticatedAdmin,
-  requireAuthenticatedUser
+  requireAuthenticatedUser,
+  isReadOnlyAdminRequestAllowed,
+  resolveAdminIdentity,
+  READONLY_VERIFIER_ROLE
 };

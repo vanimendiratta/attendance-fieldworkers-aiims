@@ -20,6 +20,10 @@ function saveSessionAndRedirect(data) {
     token: data.token || (data.admin_session && data.admin_session.token),
     employer: data.employer,
     admin_username: data.admin_session.admin_username,
+    display_name: data.admin_session.display_name || data.admin_session.admin_username,
+    role: data.admin_session.role || 'super_admin',
+    permissions: data.admin_session.permissions || ['*'],
+    is_readonly: Boolean(data.admin_session.is_readonly),
     employer_id: data.employer.id
   };
   localStorage.setItem('apex_employer_admin_session', JSON.stringify(session));
