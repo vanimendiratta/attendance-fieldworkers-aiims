@@ -6,7 +6,7 @@
   <title>Attendance Operations | AIIMS</title>
   <meta name="description" content="AIIMS verified real-time photo and geolocation attendance monitoring dashboard.">
   <script src="base_path.js?v=3"></script>
-  <link rel="stylesheet" href="admin.css?v=7">
+  <link rel="stylesheet" href="admin.css?v=8">
   <link rel="stylesheet" href="ems.css?v=1">
   <link rel="stylesheet" href="searchable_select.css?v=1">
   <link rel="stylesheet" href="validation_helper.css?v=1">
@@ -207,8 +207,17 @@
           <div class="metrics-summary-strip">
             <div class="metric-strip-item">
               <div class="metric-strip-label">
+                <span>Total Employees</span>
+                <span class="badge badge-neutral" style="font-size: 10px;">Roster</span>
+              </div>
+              <div class="metric-strip-value" id="dashMetricTotalEmployees">--</div>
+              <div class="metric-strip-sub">Registered active accounts</div>
+            </div>
+
+            <div class="metric-strip-item">
+              <div class="metric-strip-label">
                 <span>Present Today</span>
-                <span class="badge badge-success" style="font-size: 10px;">88%</span>
+                <span class="badge badge-success" id="dashMetricPresentPct" style="font-size: 10px;">--%</span>
               </div>
               <div class="metric-strip-value" id="dashMetricPresent">--</div>
               <div class="metric-strip-sub">Total verified check-ins</div>
@@ -1945,7 +1954,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=4"></script>
-  <script src="admin.js?v=19"></script>
+  <script src="admin.js?v=20"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

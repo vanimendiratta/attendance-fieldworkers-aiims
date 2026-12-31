@@ -505,12 +505,27 @@ async function loadDashboardData() {
   if (!currentEmployerSession) return;
 
   try {
-    const res = await adminFetch(`/api/admin/attendance?employer_id=${currentEmployerSession.employer_id}`);
-    const data = await res.json();
+    const [attRes, empRes] = await Promise.all([
+      adminFetch(`/api/admin/attendance?employer_id=${currentEmployerSession.employer_id}`),
+      adminFetch(`/api/employees?employer_id=${currentEmployerSession.employer_id}`)
+    ]);
+    const data = await attRes.json();
     if (!data.success) return;
 
+    let totalEmployees = null;
+    try {
+      const empData = await empRes.json();
+      if (empData && empData.success) {
+        if (empData.pagination && typeof empData.pagination.total === 'number') {
+          totalEmployees = empData.pagination.total;
+        } else if (Array.isArray(empData.employees)) {
+          totalEmployees = empData.employees.length;
+        }
+      }
+    } catch (_) {}
+
     cachedAttendanceRecords = data.records || [];
-    renderDashboardMetrics(cachedAttendanceRecords);
+    renderDashboardMetrics(cachedAttendanceRecords, totalEmployees);
     renderCurrentlyWorkingTable(cachedAttendanceRecords);
     renderActivityFeed(cachedAttendanceRecords);
   } catch (err) {
@@ -518,11 +533,28 @@ async function loadDashboardData() {
   }
 }
 
-function renderDashboardMetrics(records) {
+function renderDashboardMetrics(records, totalEmployees = null) {
   const presentCount = records.length;
   const workingCount = records.filter(r => r.attendance_status === 'CHECKED_IN').length;
   const breakCount = records.filter(r => r.attendance_status === 'ON_BREAK').length;
   const completedCount = records.filter(r => r.attendance_status === 'COMPLETED').length;
+
+  const totalEmpEl = document.getElementById('dashMetricTotalEmployees');
+  if (totalEmpEl) {
+    totalEmpEl.textContent = typeof totalEmployees === 'number'
+      ? String(totalEmployees).padStart(2, '0')
+      : '--';
+  }
+
+  const pctEl = document.getElementById('dashMetricPresentPct');
+  if (pctEl) {
+    if (typeof totalEmployees === 'number' && totalEmployees > 0) {
+      const pct = Math.min(100, Math.round((presentCount / totalEmployees) * 100));
+      pctEl.textContent = `${pct}%`;
+    } else {
+      pctEl.textContent = '--%';
+    }
+  }
 
   document.getElementById('dashMetricPresent').textContent = String(presentCount).padStart(2, '0');
   document.getElementById('dashMetricWorking').textContent = String(workingCount).padStart(2, '0');
