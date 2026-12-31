@@ -141,7 +141,7 @@ async function fetchOrganizationAttendance(employerId) {
             o.name AS employer_name
      FROM attendance a
      JOIN employees e ON a.employee_id = e.id
-     LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+     LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
      JOIN organizations o ON a.employer_id = o.id
      WHERE a.employer_id = $1
      ORDER BY a.checkin_server_timestamp DESC`,

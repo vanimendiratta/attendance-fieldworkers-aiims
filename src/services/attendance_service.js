@@ -61,7 +61,7 @@ class AttendanceService {
               o.name AS employer_name, o.office_name, o.timezone
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
        JOIN organizations o ON a.employer_id = o.id
        WHERE a.employee_id = $1 AND a.attendance_status IN ('CHECKED_IN', 'ON_BREAK')
        ORDER BY a.created_at DESC
@@ -413,7 +413,7 @@ class AttendanceService {
               COALESCE(a.district, e.district, t.district) AS district
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
        WHERE a.id = $1`,
       [attendanceId]
     );
@@ -767,7 +767,7 @@ class AttendanceService {
               COALESCE(a.district, e.district, t.district) AS district
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
        WHERE a.id = $1`,
       [session.id]
     );

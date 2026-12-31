@@ -388,6 +388,11 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
       }
     }
 
+    const locationChanged = (
+      String(newState || '').trim().toLowerCase() !== String(current.state || '').trim().toLowerCase() ||
+      String(newDistrict || '').trim().toLowerCase() !== String(current.district || '').trim().toLowerCase()
+    );
+
     let resolvedTeam = newTeam;
     if (req.body.is_central_team === true) {
       const centralTeam = await teamService.ensureCentralTeam(employerId);
@@ -399,7 +404,7 @@ router.put('/employees/:id', requireAuthenticatedAdmin, async (req, res) => {
     } else if (req.body.is_central_team === false && current.state === 'Central Team' && newState && newDistrict && newState !== 'Central Team') {
       const autoTeam = await teamService.ensureAutoTeamForLocation(employerId, newState, newDistrict).catch(() => null);
       resolvedTeam = autoTeam ? autoTeam.id : null;
-    } else if (!resolvedTeam && newState && newDistrict) {
+    } else if ((locationChanged || !resolvedTeam) && newState && newDistrict && newState !== 'Central Team') {
       const autoTeam = await teamService.ensureAutoTeamForLocation(employerId, newState, newDistrict).catch(() => null);
       if (autoTeam) resolvedTeam = autoTeam.id;
     }
@@ -2638,15 +2643,15 @@ async function getFilteredAttendanceRecords({ employerId, employee_id, work_mode
   const params = [employerId];
   let sql = `
     SELECT a.*, e.name AS employee_name, e.department, e.designation, e.email,
-           COALESCE(t.id, a.team_id, e.team_id) AS team_id,
+           COALESCE(t.id, e.team_id, a.team_id) AS team_id,
            t.id AS dedicated_team_id,
            COALESCE(t.name, 'Direct Assignment') AS team_name,
-           COALESCE(a.state, e.state, t.state) AS state,
-           COALESCE(a.district, e.district, t.district) AS district,
+           COALESCE(e.state, a.state, t.state) AS state,
+           COALESCE(e.district, a.district, t.district) AS district,
            o.name AS employer_name, o.office_name, o.office_lat, o.office_lng, o.geofence_radius_m
     FROM attendance a
     JOIN employees e ON a.employee_id = e.id
-    LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+    LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
     JOIN organizations o ON a.employer_id = o.id
     WHERE a.employer_id = $1
   `;
@@ -3235,7 +3240,7 @@ router.get('/admin/employees/:id/timesheet', requireAuthenticatedAdmin, async (r
              COALESCE(t.name, 'Direct Assignment') AS team_name
       FROM attendance a
       JOIN employees e ON a.employee_id = e.id
-      LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+      LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
       WHERE a.employer_id = $1 AND a.employee_id = $2
     `;
 
@@ -3391,7 +3396,7 @@ router.get('/admin/employees/:id/timesheet/export.csv', requireAuthenticatedAdmi
              COALESCE(t.name, 'Direct Assignment') AS team_name
       FROM attendance a
       JOIN employees e ON a.employee_id = e.id
-      LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+      LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
       WHERE a.employer_id = $1 AND a.employee_id = $2
     `;
 
@@ -4148,7 +4153,7 @@ router.get('/admin/attendance/:id', requireAuthenticatedAdmin, async (req, res) 
               o.name AS employer_name, o.office_name, o.office_lat, o.office_lng, o.geofence_radius_m, o.max_gps_accuracy_m
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
-       LEFT JOIN teams t ON a.team_id = t.id OR e.team_id = t.id
+       LEFT JOIN teams t ON t.id = COALESCE(e.team_id, a.team_id)
        JOIN organizations o ON a.employer_id = o.id
        WHERE a.id = $1 AND a.employer_id = $2`,
       [req.params.id, req.employerId]
