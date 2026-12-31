@@ -4611,9 +4611,11 @@ router.get('/admin/redcap/data-dictionary.csv', requireAuthenticatedAdmin, async
 // ---------------------------------------------------------------------------
 router.get('/admin/geofences', requireAuthenticatedAdmin, async (req, res) => {
   try {
-    const { type } = req.query;
+    const { type, state, district } = req.query;
     const geofences = await geofenceService.listGeofences(req.employerId, {
       geofenceType: type,
+      state,
+      district,
       activeOnly: true
     });
 
@@ -4640,7 +4642,7 @@ router.get('/admin/geofences', requireAuthenticatedAdmin, async (req, res) => {
 
 router.post('/admin/geofences', requireAuthenticatedAdmin, async (req, res) => {
   try {
-    const { name, geofence_type, latitude, longitude, radius_meters, policy, address } = req.body;
+    const { name, geofence_type, latitude, longitude, radius_meters, policy, address, state, district } = req.body;
     if (!name || latitude === undefined || longitude === undefined) {
       return res.status(400).json({ success: false, error: 'Name, latitude, and longitude are required.' });
     }
@@ -4653,7 +4655,9 @@ router.post('/admin/geofences', requireAuthenticatedAdmin, async (req, res) => {
       longitude,
       radiusMeters: radius_meters || 150,
       policy: policy || 'ALLOW_WITH_FLAG',
-      address
+      address,
+      state,
+      district
     });
 
     attendanceService.logAudit('GEOFENCE_CREATED', null, req.employerId, 'CREATE_GEOFENCE', 'SUCCESS', {
@@ -4668,7 +4672,7 @@ router.post('/admin/geofences', requireAuthenticatedAdmin, async (req, res) => {
 
 router.put('/admin/geofences/:id', requireAuthenticatedAdmin, async (req, res) => {
   try {
-    const { name, geofence_type, latitude, longitude, radius_meters, policy, address, is_active } = req.body;
+    const { name, geofence_type, latitude, longitude, radius_meters, policy, address, state, district, is_active } = req.body;
     const updated = await geofenceService.updateGeofence(req.params.id, req.employerId, {
       name,
       geofenceType: geofence_type,
@@ -4677,6 +4681,8 @@ router.put('/admin/geofences/:id', requireAuthenticatedAdmin, async (req, res) =
       radiusMeters: radius_meters,
       policy,
       address,
+      state,
+      district,
       isActive: is_active
     });
 
@@ -5402,20 +5408,27 @@ router.get('/teams/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
 // 21g. Geofences PDF Export
 router.get('/admin/geofences/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
   try {
-    const { geofence_type } = req.query;
+    const { geofence_type, state, district } = req.query;
     const filters = {};
     if (geofence_type && geofence_type !== 'ALL') filters.geofenceType = geofence_type;
+    if (state && state !== 'ALL') filters.state = state;
+    if (district && district !== 'ALL') filters.district = district;
     const geofences = await geofenceService.listGeofences(req.employerId, filters);
     const pdfBuf = pdfService.buildTablePdf({
       title: 'Authorized Geofences Configuration',
-      metadata: buildFilterMeta([{ label: 'Type', value: geofence_type }]),
+      metadata: buildFilterMeta([
+        { label: 'Type', value: geofence_type },
+        { label: 'State', value: state },
+        { label: 'District', value: district }
+      ]),
       columns: [
-        { key: 'name', label: 'Site Name', width: 2.0 },
-        { key: 'geofence_type', label: 'Type', width: 1.1 },
-        { key: 'latitude', label: 'Latitude', width: 1.0 },
-        { key: 'longitude', label: 'Longitude', width: 1.0 },
-        { key: 'radius_meters', label: 'Radius (m)', width: 0.9 },
-        { key: 'is_active', label: 'Status', width: 0.8, format: (r) => (r.is_active ? 'Active' : 'Inactive') }
+        { key: 'name', label: 'Site Name', width: 1.9 },
+        { key: 'state', label: 'State / District', width: 1.5, format: (r) => [r.district, r.state].filter(Boolean).join(', ') || '-' },
+        { key: 'geofence_type', label: 'Type', width: 1.0 },
+        { key: 'latitude', label: 'Latitude', width: 0.9 },
+        { key: 'longitude', label: 'Longitude', width: 0.9 },
+        { key: 'radius_meters', label: 'Radius (m)', width: 0.8 },
+        { key: 'is_active', label: 'Status', width: 0.7, format: (r) => (r.is_active ? 'Active' : 'Inactive') }
       ],
       rows: geofences
     });

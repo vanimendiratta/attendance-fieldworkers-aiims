@@ -877,8 +877,12 @@ async function handleExportGeofencesCsv() {
   const btn = document.getElementById('btnExportGeofencesCsv');
   const activeBtn = document.querySelector('.gf-filter-btn.active');
   const gfType = activeBtn ? (activeBtn.getAttribute('data-filter') || 'ALL') : 'ALL';
+  const state = document.getElementById('gfFilterState')?.value || 'ALL';
+  const district = document.getElementById('gfFilterDistrict')?.value || 'ALL';
   const params = new URLSearchParams();
   if (gfType !== 'ALL') params.set('geofence_type', gfType);
+  if (state !== 'ALL') params.set('state', state);
+  if (district !== 'ALL') params.set('district', district);
   await downloadAdminCsv(`/api/admin/geofences/export.pdf?${params.toString()}`, 'aiims_geofences_export.pdf', btn);
 }
 
@@ -2539,6 +2543,28 @@ function initGeofenceControls() {
     });
   });
 
+  const gfStateEl = document.getElementById('gfFilterState');
+  const gfDistEl = document.getElementById('gfFilterDistrict');
+  const gfResetBtn = document.getElementById('btnResetGfFilters');
+  if (gfStateEl) {
+    gfStateEl.addEventListener('change', () => {
+      populateGeofenceDistrictOptions(gfStateEl.value);
+      renderGeofencesTable();
+    });
+  }
+  if (gfDistEl) {
+    gfDistEl.addEventListener('change', () => renderGeofencesTable());
+  }
+  if (gfResetBtn) {
+    gfResetBtn.addEventListener('click', () => {
+      if (gfStateEl) gfStateEl.value = 'ALL';
+      populateGeofenceDistrictOptions('ALL');
+      activeGeofenceFilter = 'ALL';
+      filterBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-filter') === 'ALL'));
+      renderGeofencesTable();
+    });
+  }
+
   ['gfLat', 'gfLng', 'gfRadius'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
@@ -2625,10 +2651,13 @@ async function loadGeofences() {
         longitude: data.organization.office_lng,
         radius_meters: data.organization.geofence_radius_m || 100,
         policy: data.organization.geofence_policy || 'ALLOW_WITH_FLAG',
-        address: 'Default Organization Workplace Coordinates'
+        address: 'Default Organization Workplace Coordinates',
+        state: 'Delhi',
+        district: 'New Delhi'
       });
     }
 
+    populateGeofenceFilterOptions(cachedGeofences);
     renderGeofencesTable();
 
     if (cachedGeofences.length > 0) {
@@ -2641,17 +2670,49 @@ async function loadGeofences() {
   }
 }
 
+function populateGeofenceFilterOptions(geofences) {
+  const stateEl = document.getElementById('gfFilterState');
+  if (!stateEl) return;
+  const prev = stateEl.value || 'ALL';
+  const states = Array.from(new Set(geofences.map(g => String(g.state || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  stateEl.innerHTML = `<option value="ALL">All States / UTs</option>` + states.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  if (states.includes(prev)) stateEl.value = prev;
+  populateGeofenceDistrictOptions(stateEl.value || 'ALL');
+}
+
+function populateGeofenceDistrictOptions(selectedState) {
+  const distEl = document.getElementById('gfFilterDistrict');
+  if (!distEl) return;
+  const prev = distEl.value || 'ALL';
+  const pool = (!selectedState || selectedState === 'ALL')
+    ? cachedGeofences
+    : cachedGeofences.filter(g => String(g.state || '').trim().toLowerCase() === selectedState.toLowerCase());
+  const districts = Array.from(new Set(pool.map(g => String(g.district || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  distEl.innerHTML = `<option value="ALL">All Districts</option>` + districts.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+  distEl.disabled = districts.length === 0;
+  if (districts.includes(prev)) distEl.value = prev;
+}
+
 function renderGeofencesTable() {
   const tbody = document.getElementById('geofencesTableBody');
   if (!tbody) return;
+
+  const selectedState = document.getElementById('gfFilterState')?.value || 'ALL';
+  const selectedDist = document.getElementById('gfFilterDistrict')?.value || 'ALL';
 
   let list = cachedGeofences;
   if (activeGeofenceFilter !== 'ALL') {
     list = list.filter(g => String(g.geofence_type).toUpperCase() === activeGeofenceFilter);
   }
+  if (selectedState !== 'ALL') {
+    list = list.filter(g => String(g.state || '').trim().toLowerCase() === selectedState.toLowerCase());
+  }
+  if (selectedDist !== 'ALL') {
+    list = list.filter(g => String(g.district || '').trim().toLowerCase() === selectedDist.toLowerCase());
+  }
 
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--color-text-muted); padding: 24px;">No ${activeGeofenceFilter !== 'ALL' ? activeGeofenceFilter.toLowerCase() : ''} geofences configured. Click "Add Approved Geofence" to register one.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--color-text-muted); padding: 24px;">No geofences match the selected filters. Click "Add Approved Geofence" to register one.</td></tr>`;
     return;
   }
 
@@ -2660,6 +2721,7 @@ function renderGeofencesTable() {
     const lng = parseFloat(g.longitude);
     const radius = parseFloat(g.radius_meters || 150);
     const isHotel = String(g.geofence_type).toUpperCase() === 'HOTEL';
+    const regionLabel = [g.district, g.state].filter(Boolean).join(', ') || '-';
     const typeBadge = isHotel
       ? `<span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #d97706; font-weight: 600;">HOTEL</span>`
       : `<span class="badge" style="background: rgba(59, 130, 246, 0.15); color: #2563eb; font-weight: 600;">WORKPLACE</span>`;
@@ -2676,6 +2738,7 @@ function renderGeofencesTable() {
           ${g.address ? `<div style="font-size: 11px; color: var(--color-text-muted);">${escapeHtml(g.address)}</div>` : ''}
           ${g.isPrimaryOffice ? `<span style="font-size: 10px; background: var(--color-surface-subtle); padding: 2px 6px; border-radius: 4px; color: var(--color-text-tertiary);">Primary Base</span>` : ''}
         </td>
+        <td style="font-size: 12px; color: var(--color-text-secondary);">${escapeHtml(regionLabel)}</td>
         <td>${typeBadge}</td>
         <td style="font-family: var(--font-mono); font-size: 12px;">${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E</td>
         <td><span style="font-weight: 500;">${Math.round(radius)}m</span></td>
@@ -2712,6 +2775,8 @@ function openGeofenceModal(geofenceId = null) {
       document.getElementById('gfLat').value = gf.latitude;
       document.getElementById('gfLng').value = gf.longitude;
       document.getElementById('gfRadius').value = gf.radius_meters || 150;
+      document.getElementById('gfState').value = gf.state || '';
+      document.getElementById('gfDistrict').value = gf.district || '';
       document.getElementById('gfAddress').value = gf.address || '';
     }
   } else {
@@ -2743,6 +2808,8 @@ async function handleGeofenceSubmit(e) {
     latitude: parseFloat(document.getElementById('gfLat').value),
     longitude: parseFloat(document.getElementById('gfLng').value),
     radius_meters: parseFloat(document.getElementById('gfRadius').value),
+    state: (document.getElementById('gfState')?.value || '').trim(),
+    district: (document.getElementById('gfDistrict')?.value || '').trim(),
     address: document.getElementById('gfAddress').value.trim()
   };
 

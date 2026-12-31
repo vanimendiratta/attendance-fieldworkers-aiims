@@ -1118,10 +1118,21 @@
             </div>
 
             <div class="surface-card-body">
-              <div style="display: flex; gap: 8px; margin-bottom: 16px;">
-                <button type="button" class="btn btn-secondary btn-sm gf-filter-btn active" data-filter="ALL" id="gfFilterAll">All Geofences</button>
-                <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="WORKPLACE" id="gfFilterWorkplace">Workplaces & Sites</button>
-                <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="HOTEL" id="gfFilterHotel">Approved Hotels</button>
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-secondary btn-sm gf-filter-btn active" data-filter="ALL" id="gfFilterAll">All Geofences</button>
+                  <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="WORKPLACE" id="gfFilterWorkplace">Workplaces & Sites</button>
+                  <button type="button" class="btn btn-secondary btn-sm gf-filter-btn" data-filter="HOTEL" id="gfFilterHotel">Approved Hotels</button>
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <select id="gfFilterState" class="form-select" style="width: 165px; padding: 6px 10px; font-size: 13px;">
+                    <option value="ALL">All States / UTs</option>
+                  </select>
+                  <select id="gfFilterDistrict" class="form-select" style="width: 165px; padding: 6px 10px; font-size: 13px;" disabled>
+                    <option value="ALL">All Districts</option>
+                  </select>
+                  <button type="button" id="btnResetGfFilters" class="btn btn-secondary btn-sm" style="padding: 6px 10px; font-size: 12px;">Reset</button>
+                </div>
               </div>
 
               <!-- Geofences List Table -->
@@ -1130,6 +1141,7 @@
                   <thead>
                     <tr>
                       <th>Name / Location</th>
+                      <th>State / District</th>
                       <th>Type</th>
                       <th>Coordinates (Lat, Lng)</th>
                       <th>Radius</th>
@@ -1138,7 +1150,7 @@
                     </tr>
                   </thead>
                   <tbody id="geofencesTableBody">
-                    <tr><td colspan="6" style="text-align: center; color: var(--color-text-muted); padding: 20px;">Loading geofences...</td></tr>
+                    <tr><td colspan="7" style="text-align: center; color: var(--color-text-muted); padding: 20px;">Loading geofences...</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -1973,6 +1985,17 @@
           <input type="number" id="gfRadius" class="form-input" min="10" max="10000" value="150" required>
         </div>
 
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+          <div>
+            <label class="form-label" for="gfState">State / UT (Optional)</label>
+            <input type="text" id="gfState" class="form-input" placeholder="e.g. Punjab">
+          </div>
+          <div>
+            <label class="form-label" for="gfDistrict">District (Optional)</label>
+            <input type="text" id="gfDistrict" class="form-input" placeholder="e.g. Jalandhar">
+          </div>
+        </div>
+
         <div style="margin-bottom: 20px;">
           <label class="form-label" for="gfAddress">Address / Description (Optional)</label>
           <input type="text" id="gfAddress" class="form-input" placeholder="Full address or landmark">
@@ -2045,7 +2068,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=4"></script>
-  <script src="admin.js?v=23"></script>
+  <script src="admin.js?v=24"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

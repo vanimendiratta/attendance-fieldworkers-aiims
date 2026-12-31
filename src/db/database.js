@@ -288,6 +288,8 @@ async function ensureSchema() {
         )`,
         `CREATE INDEX IF NOT EXISTS idx_geofences_employer ON geofences (employer_id, is_active)`,
         `CREATE INDEX IF NOT EXISTS idx_geofences_type ON geofences (employer_id, geofence_type, is_active)`,
+        `ALTER TABLE geofences ADD COLUMN IF NOT EXISTS state TEXT`,
+        `ALTER TABLE geofences ADD COLUMN IF NOT EXISTS district TEXT`,
 
         // 9. Location & State Normalization
         `UPDATE employees SET state = 'Delhi' WHERE state IS NOT NULL AND (state ILIKE '%delhi%' OR state ILIKE '%nct%' OR state = 'DL')`,

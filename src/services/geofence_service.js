@@ -317,7 +317,7 @@ class GeofenceService {
   /**
    * List geofences for an employer
    */
-  async listGeofences(employerId, { geofenceType = null, activeOnly = true } = {}) {
+  async listGeofences(employerId, { geofenceType = null, state = null, district = null, activeOnly = true } = {}) {
     let sql = 'SELECT * FROM geofences WHERE employer_id = $1';
     const params = [employerId];
 
@@ -326,9 +326,19 @@ class GeofenceService {
       sql += ` AND is_active = $${params.length}`;
     }
 
-    if (geofenceType) {
+    if (geofenceType && String(geofenceType).toUpperCase() !== 'ALL') {
       params.push(geofenceType.toUpperCase());
       sql += ` AND geofence_type = $${params.length}`;
+    }
+
+    if (state && String(state).trim() && String(state).toUpperCase() !== 'ALL') {
+      params.push(String(state).trim());
+      sql += ` AND LOWER(COALESCE(state, '')) = LOWER($${params.length})`;
+    }
+
+    if (district && String(district).trim() && String(district).toUpperCase() !== 'ALL') {
+      params.push(String(district).trim());
+      sql += ` AND LOWER(COALESCE(district, '')) = LOWER($${params.length})`;
     }
 
     sql += ' ORDER BY created_at DESC';
@@ -358,7 +368,9 @@ class GeofenceService {
     longitude,
     radiusMeters = 150,
     policy = 'ALLOW_WITH_FLAG',
-    address = ''
+    address = '',
+    state = null,
+    district = null
   }) {
     if (!employerId || !name) {
       throw new Error('employerId and name are required.');
@@ -388,10 +400,16 @@ class GeofenceService {
     const res = await query(
       `INSERT INTO geofences (
          id, employer_id, name, geofence_type, latitude, longitude,
-         radius_meters, policy, address, is_active, created_at, updated_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,$11)
+         radius_meters, policy, address, state, district, is_active, created_at, updated_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1,$12,$13)
        RETURNING *`,
-      [id, employerId, name.trim(), type, lat, lng, radius, pol, address ? address.trim() : null, now, now]
+      [
+        id, employerId, name.trim(), type, lat, lng, radius, pol,
+        address ? address.trim() : null,
+        state ? String(state).trim() : null,
+        district ? String(district).trim() : null,
+        now, now
+      ]
     );
     return res.rows[0];
   }
@@ -414,6 +432,8 @@ class GeofenceService {
     const radiusMeters = updates.radiusMeters !== undefined ? parseFloat(updates.radiusMeters) : parseFloat(existing.radius_meters);
     const policy = updates.policy !== undefined ? updates.policy : existing.policy;
     const address = updates.address !== undefined ? (updates.address ? updates.address.trim() : null) : existing.address;
+    const state = updates.state !== undefined ? (updates.state ? String(updates.state).trim() : null) : existing.state;
+    const district = updates.district !== undefined ? (updates.district ? String(updates.district).trim() : null) : existing.district;
     const isActive = updates.isActive !== undefined ? (updates.isActive ? 1 : 0) : existing.is_active;
 
     if (isNaN(latitude) || isNaN(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
@@ -427,10 +447,10 @@ class GeofenceService {
     const res = await query(
       `UPDATE geofences SET
          name = $1, geofence_type = $2, latitude = $3, longitude = $4,
-         radius_meters = $5, policy = $6, address = $7, is_active = $8, updated_at = $9
-       WHERE id = $10 AND employer_id = $11
+         radius_meters = $5, policy = $6, address = $7, state = $8, district = $9, is_active = $10, updated_at = $11
+       WHERE id = $12 AND employer_id = $13
        RETURNING *`,
-      [name, geofenceType, latitude, longitude, radiusMeters, policy, address, isActive, now, id, employerId]
+      [name, geofenceType, latitude, longitude, radiusMeters, policy, address, state, district, isActive, now, id, employerId]
     );
     return res.rows[0];
   }
