@@ -1986,9 +1986,66 @@
     </div>
   </div>
 
+  <!-- Edit Employee Profile Modal (Single Consolidated Form) -->
+  <div class="auth-modal-backdrop" id="editEmployeeModal" style="display: none;">
+    <div class="auth-modal-dialog" style="max-width: 520px; width: 95%;">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px;">
+        <div>
+          <h2 style="font-size: 17px; font-weight: 700; color: var(--color-text-primary); margin: 0;">Edit Employee Profile</h2>
+          <p style="font-size: 12px; color: var(--color-text-tertiary); margin-top: 3px;">Update employee details in one step &middot; ID: <strong id="editEmpIdBadge" style="font-family: var(--font-mono);"></strong></p>
+        </div>
+        <button type="button" id="btnCloseEditEmployeeModal" aria-label="Close" style="background: transparent; border: none; font-size: 22px; line-height: 1; color: var(--color-text-muted); cursor: pointer; padding: 2px 6px;">&times;</button>
+      </div>
+
+      <div id="editEmployeeError" class="badge badge-danger" style="display: none; width: 100%; padding: 8px 12px; margin-bottom: 14px;"></div>
+
+      <form id="editEmployeeForm">
+        <input type="hidden" id="editEmpId">
+
+        <div style="margin-bottom: 14px;">
+          <label class="form-label" for="editEmpName">Full Name</label>
+          <input type="text" id="editEmpName" class="form-input" required placeholder="e.g. Dr. Anuj Sharma">
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+          <div>
+            <label class="form-label" for="editEmpDept">Department</label>
+            <input type="text" id="editEmpDept" class="form-input" required placeholder="e.g. CDER">
+          </div>
+          <div>
+            <label class="form-label" for="editEmpDesig">Designation</label>
+            <input type="text" id="editEmpDesig" class="form-input" required placeholder="e.g. Senior Research Officer">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+          <div>
+            <label class="form-label" for="editEmpState">State / UT</label>
+            <input type="text" id="editEmpState" class="form-input" placeholder="e.g. Punjab">
+          </div>
+          <div>
+            <label class="form-label" for="editEmpDistrict">District</label>
+            <input type="text" id="editEmpDistrict" class="form-input" placeholder="e.g. Jalandhar">
+          </div>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label class="form-label" for="editEmpPassword">New Password (Optional)</label>
+          <input type="password" id="editEmpPassword" class="form-input" placeholder="Leave blank to keep current password" autocomplete="new-password">
+          <div style="font-size: 11px; color: var(--color-text-muted); margin-top: 4px;">If set: min 8 chars, uppercase, lowercase, number, and special character.</div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" id="btnCancelEditEmployee" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btnSaveEditEmployee" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=4"></script>
-  <script src="admin.js?v=21"></script>
+  <script src="admin.js?v=22"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

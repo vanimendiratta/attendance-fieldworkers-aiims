@@ -2295,38 +2295,126 @@ window.handleDeleteEmployee = async function(empId, empName) {
 /**
  * Edit Employee Handler
  */
-window.handleEditEmployee = async function(empId, currentName, currentDept, currentDesig) {
-  const newName = window.prompt(`Update employee full name for ${empId}:`, currentName || '');
-  if (newName === null) return;
-  const newDept = window.prompt(`Update department for ${newName || currentName} (${empId}):`, currentDept || 'CDER');
-  if (newDept === null) return;
-  const newDesig = window.prompt(`Update designation for ${newName || currentName} (${empId}):`, currentDesig || 'Senior Research Officer');
-  if (newDesig === null) return;
-  const newPass = window.prompt(`Update password for ${newName || currentName} (${empId}) - leave blank to keep current:`, '');
-  if (newPass === null) return;
+let editEmployeeModalBound = false;
 
-  const payload = {
-    name: newName.trim() || currentName,
-    department: newDept.trim(),
-    designation: newDesig.trim()
-  };
-  if (newPass.trim()) {
-    payload.password = newPass.trim();
+function closeEditEmployeeModal() {
+  const modal = document.getElementById('editEmployeeModal');
+  if (modal) {
+    modal.classList.remove('active');
+    modal.style.display = 'none';
   }
+  const errEl = document.getElementById('editEmployeeError');
+  if (errEl) errEl.style.display = 'none';
+}
 
-  try {
-    const res = await adminFetch(`/api/employees/${encodeURIComponent(empId)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
+function bindEditEmployeeModal() {
+  if (editEmployeeModalBound) return;
+  editEmployeeModalBound = true;
+
+  const modal = document.getElementById('editEmployeeModal');
+  const form = document.getElementById('editEmployeeForm');
+  const btnClose = document.getElementById('btnCloseEditEmployeeModal');
+  const btnCancel = document.getElementById('btnCancelEditEmployee');
+
+  if (btnClose) btnClose.addEventListener('click', closeEditEmployeeModal);
+  if (btnCancel) btnCancel.addEventListener('click', closeEditEmployeeModal);
+  if (modal) {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeEditEmployeeModal();
     });
-    const data = await res.json();
-    if (data.success) {
-      await loadEmployees();
-    } else {
-      alert(`Update failed: ${data.error || 'Server error'}`);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal && modal.style.display === 'flex') {
+      closeEditEmployeeModal();
     }
-  } catch (err) {
-    alert(`Error updating employee: ${err.message}`);
+  });
+
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('editEmployeeError');
+      const saveBtn = document.getElementById('btnSaveEditEmployee');
+      if (errEl) errEl.style.display = 'none';
+
+      const empId = document.getElementById('editEmpId').value.trim();
+      const payload = {
+        name: document.getElementById('editEmpName').value.trim(),
+        department: document.getElementById('editEmpDept').value.trim(),
+        designation: document.getElementById('editEmpDesig').value.trim()
+      };
+
+      const stateVal = document.getElementById('editEmpState').value.trim();
+      const districtVal = document.getElementById('editEmpDistrict').value.trim();
+      if (stateVal || districtVal) {
+        payload.state = stateVal;
+        payload.district = districtVal;
+      }
+
+      const newPass = document.getElementById('editEmpPassword').value.trim();
+      if (newPass) {
+        payload.password = newPass;
+      }
+
+      const origText = saveBtn ? saveBtn.textContent : 'Save Changes';
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving...';
+      }
+
+      try {
+        const res = await adminFetch(`/api/employees/${encodeURIComponent(empId)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({ success: false, error: 'Server error' }));
+        if (!res.ok || !data.success) {
+          if (errEl) {
+            errEl.textContent = data.error || 'Update failed.';
+            errEl.style.display = 'block';
+          }
+          return;
+        }
+        closeEditEmployeeModal();
+        await loadEmployees();
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = `Error updating employee: ${err.message}`;
+          errEl.style.display = 'block';
+        }
+      } finally {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = origText;
+        }
+      }
+    });
+  }
+}
+
+window.handleEditEmployee = function(empId, currentName, currentDept, currentDesig) {
+  bindEditEmployeeModal();
+
+  const cached = Array.isArray(cachedEmployeesList)
+    ? cachedEmployeesList.find((item) => item.id === empId)
+    : null;
+
+  document.getElementById('editEmpId').value = empId || '';
+  document.getElementById('editEmpIdBadge').textContent = empId || '';
+  document.getElementById('editEmpName').value = fmtPersonName(currentName || (cached && cached.name) || '');
+  document.getElementById('editEmpDept').value = currentDept || (cached && cached.department) || 'CDER';
+  document.getElementById('editEmpDesig').value = currentDesig || (cached && cached.designation) || '';
+  document.getElementById('editEmpState').value = (cached && cached.state) || '';
+  document.getElementById('editEmpDistrict').value = (cached && cached.district) || '';
+  document.getElementById('editEmpPassword').value = '';
+
+  const errEl = document.getElementById('editEmployeeError');
+  if (errEl) errEl.style.display = 'none';
+
+  const modal = document.getElementById('editEmployeeModal');
+  if (modal) {
+    modal.style.display = 'flex';
+    modal.classList.add('active');
+    setTimeout(() => document.getElementById('editEmpName')?.focus(), 50);
   }
 };
 
