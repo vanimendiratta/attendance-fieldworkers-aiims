@@ -539,11 +539,39 @@ async function loadDashboardData() {
   }
 }
 
+function getTodayLocalDateStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getRecordDateStr(record) {
+  const raw = record && (record.checkin_server_timestamp || record.created_at);
+  if (!raw) return '';
+  try {
+    const dt = new Date(raw);
+    if (isNaN(dt.getTime())) return String(raw).split('T')[0];
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  } catch (_) {
+    return String(raw).split('T')[0];
+  }
+}
+
 function renderDashboardMetrics(records, totalEmployees = null) {
-  const presentCount = records.length;
-  const workingCount = records.filter(r => r.attendance_status === 'CHECKED_IN').length;
-  const breakCount = records.filter(r => r.attendance_status === 'ON_BREAK').length;
-  const completedCount = records.filter(r => r.attendance_status === 'COMPLETED').length;
+  const todayStr = getTodayLocalDateStr();
+  const todayRecords = (Array.isArray(records) ? records : []).filter((r) => getRecordDateStr(r) === todayStr);
+
+  // Count unique employees who checked in today so dashboard matches Absentees (Total - Present = Absent)
+  const uniqueTodayEmployees = new Set(todayRecords.map((r) => r.employee_id).filter(Boolean));
+  const presentCount = uniqueTodayEmployees.size;
+  const workingCount = new Set(todayRecords.filter((r) => r.attendance_status === 'CHECKED_IN').map((r) => r.employee_id)).size;
+  const breakCount = new Set(todayRecords.filter((r) => r.attendance_status === 'ON_BREAK').map((r) => r.employee_id)).size;
+  const completedCount = new Set(todayRecords.filter((r) => r.attendance_status === 'COMPLETED').map((r) => r.employee_id)).size;
 
   const totalEmpEl = document.getElementById('dashMetricTotalEmployees');
   if (totalEmpEl) {
