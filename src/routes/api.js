@@ -2885,6 +2885,128 @@ router.get('/admin/attendance/export.csv', requireAuthenticatedAdmin, async (req
 });
 
 // ---------------------------------------------------------------------------
+// 12a-absentees. Admin & Read-Only Admin: Registered Members Not Checked In
+// ---------------------------------------------------------------------------
+async function getAbsenteesReport({ employerId, date, state, district, search }) {
+  const orgRes = await query('SELECT timezone FROM organizations WHERE id = $1', [employerId]);
+  const orgTimezone = (orgRes.rows && orgRes.rows[0] && orgRes.rows[0].timezone) || 'Asia/Kolkata';
+  const rawDate = date ? String(date).trim() : '';
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
+    : attendanceService.getLocalDateString(new Date(), orgTimezone);
+
+  const empRes = await query(
+    `SELECT e.id, e.employer_id, e.name, e.email, e.phone, e.department, e.designation,
+            e.team_id, e.state, e.district, e.created_at,
+            COALESCE(t.name, 'Unassigned') AS team_name
+       FROM employees e
+       LEFT JOIN teams t ON e.team_id = t.id
+      WHERE e.employer_id = $1 AND e.is_active = 1
+      ORDER BY e.name ASC`,
+    [employerId]
+  );
+  const allEmployees = (empRes.rows || []).map(normalizeNameFields);
+
+  const attRes = await query(
+    `SELECT DISTINCT a.employee_id
+       FROM attendance a
+      WHERE a.employer_id = $1
+        AND (
+          (a.checkin_server_timestamp IS NOT NULL AND a.checkin_server_timestamp::text LIKE $2)
+          OR (a.created_at::text LIKE $2)
+        )`,
+    [employerId, `${targetDate}%`]
+  );
+  const checkedInSet = new Set((attRes.rows || []).map((r) => r.employee_id));
+
+  let absentees = allEmployees.filter((e) => !checkedInSet.has(e.id));
+
+  const stateFilter = state && String(state).trim().toUpperCase() !== 'ALL' ? String(state).trim().toLowerCase() : '';
+  const distFilter = district && String(district).trim().toUpperCase() !== 'ALL' ? String(district).trim().toLowerCase() : '';
+  const searchFilter = search ? String(search).trim().toLowerCase() : '';
+
+  if (stateFilter) {
+    absentees = absentees.filter((e) => String(e.state || '').trim().toLowerCase() === stateFilter);
+  }
+  if (distFilter) {
+    absentees = absentees.filter((e) => String(e.district || '').trim().toLowerCase() === distFilter);
+  }
+  if (searchFilter) {
+    absentees = absentees.filter((e) => {
+      const hay = `${e.name || ''} ${e.id || ''} ${e.email || ''} ${e.department || ''} ${e.designation || ''} ${e.phone || ''}`.toLowerCase();
+      return hay.includes(searchFilter);
+    });
+  }
+
+  return {
+    date: targetDate,
+    total_registered: allEmployees.length,
+    total_present: allEmployees.length - allEmployees.filter((e) => !checkedInSet.has(e.id)).length,
+    total_absent: allEmployees.filter((e) => !checkedInSet.has(e.id)).length,
+    filtered_absent: absentees.length,
+    absentees
+  };
+}
+
+router.get('/admin/absentees', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { date, state, district, search } = req.query;
+    const report = await getAbsenteesReport({
+      employerId: req.employerId,
+      date,
+      state,
+      district,
+      search
+    });
+    res.json({ success: true, employer_id: req.employerId, ...report });
+  } catch (err) {
+    return handleApiError(res, req, err, 'Failed to fetch absentees list.');
+  }
+});
+
+router.get('/admin/absentees/export.pdf', requireAuthenticatedAdmin, async (req, res) => {
+  try {
+    const { date, state, district, search } = req.query;
+    const report = await getAbsenteesReport({
+      employerId: req.employerId,
+      date,
+      state,
+      district,
+      search
+    });
+
+    const pdfBuf = pdfService.buildTablePdf({
+      title: `Not Checked In / Absentees Report (${report.date})`,
+      subtitle: `AIIMS CDER | Registered: ${report.total_registered} | Checked In: ${report.total_present} | Absent: ${report.total_absent}`,
+      metadata: buildFilterMeta([
+        { label: 'Date', value: report.date },
+        { label: 'State', value: state },
+        { label: 'District', value: district },
+        { label: 'Search', value: search }
+      ]),
+      columns: [
+        { key: 'id', label: 'Emp ID', width: 0.95 },
+        { key: 'name', label: 'Employee Name', width: 1.85 },
+        { key: 'designation', label: 'Designation', width: 1.3 },
+        { key: 'department', label: 'Dept', width: 0.7 },
+        { key: 'state', label: 'State / UT', width: 1.25 },
+        { key: 'district', label: 'District', width: 1.25 },
+        { key: 'phone', label: 'Mobile', width: 1.1 },
+        { key: 'email', label: 'Email', width: 2.0 },
+        { key: 'status', label: 'Status', width: 1.0, format: () => 'Not Checked In' }
+      ],
+      rows: report.absentees
+    });
+
+    pdfService.setPdfHeaders(res, `aiims_absentees_${report.date}.pdf`);
+    res.send(pdfBuf);
+  } catch (err) {
+    const isProd = isProductionEnvironment();
+    res.status(500).json({ success: false, error: isProd ? 'PDF export failed.' : err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 12a-pdf. Admin: Export Attendance PDF (registered before /admin/attendance/:id)
 // ---------------------------------------------------------------------------
 router.get('/admin/attendance/export.pdf', requireAuthenticatedAdmin, async (req, res) => {

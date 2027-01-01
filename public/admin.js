@@ -78,7 +78,7 @@ function initSidebarNav() {
   });
 }
 
-const READONLY_ALLOWED_VIEWS = ['viewAttendance', 'viewHotelStays', 'viewTimesheets'];
+const READONLY_ALLOWED_VIEWS = ['viewAttendance', 'viewAbsentees', 'viewHotelStays', 'viewTimesheets'];
 
 function isReadOnlyAdmin() {
   return Boolean(currentEmployerSession && (currentEmployerSession.is_readonly || currentEmployerSession.role === 'readonly_verifier'));
@@ -137,6 +137,7 @@ function switchView(viewId, targetParam) {
     viewTeams: { title: 'Teams & Districts', breadcrumb: 'Territorial Divisions & Workforce Rosters' },
     viewEmployees: { title: 'Employees', breadcrumb: 'Directory & Management' },
     viewAttendance: { title: 'Attendance', breadcrumb: 'Verified Records & History' },
+    viewAbsentees: { title: 'Absentees', breadcrumb: 'Registered Members Not Checked In' },
     viewTimesheets: { title: 'Cumulative Timesheets', breadcrumb: 'Individual Performance & Hours Breakdown' },
     viewLeave: { title: 'Leave', breadcrumb: 'Requests & Balance' },
     viewEmsAdmin: { title: 'Employee Management', breadcrumb: 'Leave Governance & Entitlements' },
@@ -158,6 +159,7 @@ function switchView(viewId, targetParam) {
   if (viewId === 'viewTeams') loadTeamsView();
   if (viewId === 'viewEmployees') loadEmployees();
   if (viewId === 'viewAttendance') loadAttendanceRecords();
+  if (viewId === 'viewAbsentees') loadAbsenteesView();
   if (viewId === 'viewTimesheets') loadTimesheetsView(targetParam);
   if (viewId === 'viewLeave') loadLeavesView();
   if (viewId === 'viewEmsAdmin') {
@@ -192,6 +194,8 @@ function handleHashRoute() {
     teams: 'viewTeams',
     employees: 'viewEmployees',
     attendance: 'viewAttendance',
+    absentees: 'viewAbsentees',
+    absent: 'viewAbsentees',
     timesheets: 'viewTimesheets',
     timesheet: 'viewTimesheets',
     leave: 'viewLeave',
@@ -2157,6 +2161,169 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+let cachedAbsentees = [];
+let absFiltersInitialized = false;
+
+function initAbsenteesControls() {
+  if (absFiltersInitialized) return;
+  absFiltersInitialized = true;
+
+  const dateEl = document.getElementById('absFilterDate');
+  const searchEl = document.getElementById('absFilterSearch');
+  const stateEl = document.getElementById('absFilterState');
+  const distEl = document.getElementById('absFilterDistrict');
+  const resetBtn = document.getElementById('btnResetAbsFilters');
+  const refreshBtn = document.getElementById('btnRefreshAbsentees');
+  const exportBtn = document.getElementById('btnExportAbsenteesPdf');
+
+  if (dateEl && !dateEl.value) {
+    dateEl.value = new Date().toISOString().split('T')[0];
+  }
+  if (dateEl) dateEl.addEventListener('change', () => loadAbsenteesView());
+  if (searchEl) searchEl.addEventListener('input', renderAbsenteesTable);
+  if (stateEl) {
+    stateEl.addEventListener('change', () => {
+      populateAbsDistrictOptions(stateEl.value);
+      renderAbsenteesTable();
+    });
+  }
+  if (distEl) distEl.addEventListener('change', renderAbsenteesTable);
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      if (searchEl) searchEl.value = '';
+      if (stateEl) stateEl.value = 'ALL';
+      populateAbsDistrictOptions('ALL');
+      renderAbsenteesTable();
+    });
+  }
+  if (refreshBtn) refreshBtn.addEventListener('click', () => loadAbsenteesView());
+  if (exportBtn) exportBtn.addEventListener('click', handleExportAbsenteesPdf);
+}
+
+function populateAbsFilterOptions(list) {
+  const stateEl = document.getElementById('absFilterState');
+  if (!stateEl) return;
+  const prev = stateEl.value || 'ALL';
+  const states = Array.from(new Set(list.map(e => String(e.state || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  stateEl.innerHTML = `<option value="ALL">All States / UTs</option>` + states.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  if (states.includes(prev)) stateEl.value = prev;
+  populateAbsDistrictOptions(stateEl.value || 'ALL');
+}
+
+function populateAbsDistrictOptions(selectedState) {
+  const distEl = document.getElementById('absFilterDistrict');
+  if (!distEl) return;
+  const prev = distEl.value || 'ALL';
+  const pool = (!selectedState || selectedState === 'ALL')
+    ? cachedAbsentees
+    : cachedAbsentees.filter(e => String(e.state || '').trim().toLowerCase() === selectedState.toLowerCase());
+  const districts = Array.from(new Set(pool.map(e => String(e.district || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  distEl.innerHTML = `<option value="ALL">All Districts</option>` + districts.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+  distEl.disabled = districts.length === 0;
+  if (districts.includes(prev)) distEl.value = prev;
+}
+
+async function loadAbsenteesView() {
+  if (!currentEmployerSession) return;
+  initAbsenteesControls();
+
+  const tbody = document.getElementById('absenteesTableBody');
+  const dateEl = document.getElementById('absFilterDate');
+  const targetDate = (dateEl && dateEl.value) ? dateEl.value : new Date().toISOString().split('T')[0];
+
+  try {
+    const res = await adminFetch(`/api/admin/absentees?date=${encodeURIComponent(targetDate)}`);
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--color-danger); padding: 24px;">Failed to load absentees: ${escapeHtml(data.error || 'Server error')}</td></tr>`;
+      return;
+    }
+
+    if (dateEl && data.date && dateEl.value !== data.date) dateEl.value = data.date;
+    cachedAbsentees = data.absentees || [];
+
+    const regEl = document.getElementById('absSummaryRegistered');
+    const presEl = document.getElementById('absSummaryPresent');
+    const absEl = document.getElementById('absSummaryAbsent');
+    if (regEl) regEl.textContent = `Registered: ${data.total_registered ?? 0}`;
+    if (presEl) presEl.textContent = `Checked In: ${data.total_present ?? 0}`;
+    if (absEl) absEl.textContent = `Not Checked In: ${data.total_absent ?? 0}`;
+
+    populateAbsFilterOptions(cachedAbsentees);
+    renderAbsenteesTable();
+  } catch (err) {
+    console.error('Error loading absentees:', err);
+    if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--color-danger); padding: 24px;">Error loading absentees: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function renderAbsenteesTable() {
+  const tbody = document.getElementById('absenteesTableBody');
+  if (!tbody) return;
+
+  const search = (document.getElementById('absFilterSearch')?.value || '').trim().toLowerCase();
+  const state = document.getElementById('absFilterState')?.value || 'ALL';
+  const dist = document.getElementById('absFilterDistrict')?.value || 'ALL';
+
+  const filtered = cachedAbsentees.filter(e => {
+    if (search) {
+      const hay = `${e.name || ''} ${e.id || ''} ${e.email || ''} ${e.department || ''} ${e.designation || ''} ${e.phone || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    if (state !== 'ALL' && String(e.state || '').trim().toLowerCase() !== state.toLowerCase()) return false;
+    if (dist !== 'ALL' && String(e.district || '').trim().toLowerCase() !== dist.toLowerCase()) return false;
+    return true;
+  });
+
+  const countEl = document.getElementById('absCountLabel');
+  if (countEl) {
+    countEl.textContent = filtered.length === cachedAbsentees.length
+      ? `Showing all ${cachedAbsentees.length} absent member${cachedAbsentees.length === 1 ? '' : 's'}`
+      : `Showing ${filtered.length} of ${cachedAbsentees.length} absent members`;
+  }
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--color-text-muted); padding: 32px;">${cachedAbsentees.length === 0 ? 'All registered members have checked in for this date.' : 'No absent members match the selected filters.'}</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(e => `
+    <tr>
+      <td>
+        <div class="table-user-cell">
+          <div class="user-avatar">${escapeHtml(e.name ? fmtPersonName(e.name).charAt(0).toUpperCase() : '?')}</div>
+          <div>
+            <div style="font-weight: 600;">${escapeHtml(fmtPersonName(e.name))}</div>
+            <div style="font-size: 11px; color: var(--color-text-muted);">${escapeHtml(e.email || '')}</div>
+          </div>
+        </div>
+      </td>
+      <td style="font-family: var(--font-mono); font-size: 12px;">${escapeHtml(e.id || '')}</td>
+      <td>${escapeHtml(e.designation || 'Staff')}</td>
+      <td>${escapeHtml(e.department || 'CDER')}</td>
+      <td style="font-size: 12px;">${escapeHtml([e.district, e.state].filter(Boolean).join(', ') || '-')}</td>
+      <td style="font-family: var(--font-mono); font-size: 12px;">${escapeHtml(e.phone || '-')}</td>
+      <td><span class="badge badge-danger" style="white-space: nowrap;">Not Checked In</span></td>
+    </tr>
+  `).join('');
+}
+
+async function handleExportAbsenteesPdf() {
+  const btn = document.getElementById('btnExportAbsenteesPdf');
+  const date = (document.getElementById('absFilterDate')?.value || '').trim();
+  const search = (document.getElementById('absFilterSearch')?.value || '').trim();
+  const state = document.getElementById('absFilterState')?.value || 'ALL';
+  const dist = document.getElementById('absFilterDistrict')?.value || 'ALL';
+
+  const params = new URLSearchParams();
+  if (date) params.set('date', date);
+  if (search) params.set('search', search);
+  if (state !== 'ALL') params.set('state', state);
+  if (dist !== 'ALL') params.set('district', dist);
+
+  await downloadAdminCsv(`/api/admin/absentees/export.pdf?${params.toString()}`, `aiims_absentees_${date || 'today'}.pdf`, btn);
 }
 
 /**

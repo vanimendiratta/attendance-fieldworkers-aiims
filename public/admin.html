@@ -68,6 +68,12 @@
               </a>
             </li>
             <li>
+              <a class="nav-link" data-view="viewAbsentees" id="navAbsentees">
+                <span class="nav-icon"><span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" y1="8" x2="22" y2="13"/><line x1="22" y1="8" x2="17" y2="13"/></svg></span></span>
+                <span>Absentees</span>
+              </a>
+            </li>
+            <li>
               <a class="nav-link" data-view="viewTimesheets" id="navTimesheets">
                 <span class="nav-icon"><span class="ui-icon ui-icon-sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span></span>
                 <span>Individual Timesheets</span>
@@ -521,6 +527,64 @@
                 </thead>
                 <tbody id="attendanceMainTableBody">
                   <tr><td colspan="12" style="text-align: center; color: var(--color-text-muted); padding: 32px;">Loading attendance records...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3B: REGISTERED MEMBERS NOT CHECKED IN / ABSENTEES (Admin & Read-Only Admin) -->
+        <section id="viewAbsentees" class="admin-view-panel" style="display: none;">
+          <div class="table-container">
+            <div class="table-toolbar" style="flex-wrap: wrap; gap: 12px;">
+              <div>
+                <h3 style="font-size: 15px; font-weight: 600;">Not Checked In / Absentees</h3>
+                <p style="font-size: 12px; color: var(--color-text-tertiary);">Registered active employees with no check-in recorded for the selected date</p>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <span class="badge badge-neutral" id="absSummaryRegistered" style="font-size: 11px;">Registered: --</span>
+                <span class="badge badge-success" id="absSummaryPresent" style="font-size: 11px;">Checked In: --</span>
+                <span class="badge badge-danger" id="absSummaryAbsent" style="font-size: 11px;">Not Checked In: --</span>
+                <button type="button" id="btnExportAbsenteesPdf" class="btn btn-secondary" style="font-size: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px;" title="Download Absentees Report as formatted PDF">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>Download Absentees PDF</span>
+                </button>
+                <button type="button" id="btnRefreshAbsentees" class="btn btn-secondary" style="font-size: 12px; padding: 7px 12px;">Refresh</button>
+              </div>
+            </div>
+
+            <div class="table-toolbar" style="border-top: 1px solid var(--color-border-subtle); background: #f8fafc; flex-wrap: wrap; gap: 10px;">
+              <div class="filter-controls" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <input type="date" id="absFilterDate" class="form-input" style="width: 150px; padding: 6px 10px; font-size: 12px;" title="Select date to check absentees">
+                <input type="text" id="absFilterSearch" class="form-input" placeholder="Search name, ID, email, phone..." style="width: 220px; padding: 7px 12px; font-size: 13px;">
+                <select id="absFilterState" class="form-select" style="width: 165px; padding: 7px 12px; font-size: 13px;">
+                  <option value="ALL">All States / UTs</option>
+                </select>
+                <select id="absFilterDistrict" class="form-select" style="width: 165px; padding: 7px 12px; font-size: 13px;" disabled>
+                  <option value="ALL">All Districts</option>
+                </select>
+                <button type="button" id="btnResetAbsFilters" class="btn btn-secondary" style="font-size: 12px; padding: 7px 12px;">Reset</button>
+              </div>
+              <div style="font-size: 12px; color: var(--color-text-tertiary);" id="absCountLabel">
+                Loading absentees...
+              </div>
+            </div>
+
+            <div class="table-responsive-wrap attendance-table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>ID</th>
+                    <th>Designation</th>
+                    <th>Department</th>
+                    <th>State / District</th>
+                    <th>Mobile</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="absenteesTableBody">
+                  <tr><td colspan="7" style="text-align: center; color: var(--color-text-muted); padding: 28px;">Loading absentees...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2098,7 +2162,7 @@
 
   <script src="confirm_modal.js?v=2"></script>
   <script src="session_timeout.js?v=5"></script>
-  <script src="admin.js?v=30"></script>
+  <script src="admin.js?v=31"></script>
 
   <!-- Photo Lightbox Overlay -->
   <div id="photoLightboxOverlay" role="dialog" aria-modal="true" aria-label="Photo preview">

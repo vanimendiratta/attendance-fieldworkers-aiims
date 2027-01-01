@@ -206,6 +206,8 @@ function isReadOnlyAdminRequestAllowed(req) {
     /^\/admin\/attendance\/?$/,
     /^\/admin\/attendance\/export\.csv$/,
     /^\/admin\/attendance\/export\.pdf$/,
+    /^\/admin\/absentees\/?$/,
+    /^\/admin\/absentees\/export\.pdf$/,
     /^\/admin\/attendance\/[^/]+$/,
     /^\/admin\/employees\/[^/]+\/timesheet\/?$/,
     /^\/admin\/employees\/[^/]+\/timesheet\/export\.csv$/,
