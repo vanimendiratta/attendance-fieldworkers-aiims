@@ -2331,6 +2331,69 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
     const stayId = `STAY-${employeeId}-${Date.now().toString(36)}`;
     const cIn = checkin_date ? String(checkin_date).split('T')[0] : new Date().toISOString().split('T')[0];
     const cOut = checkout_date ? String(checkout_date).split('T')[0] : null;
+    const cleanHotelName = String(hotel_name).trim();
+    const cleanRoomNumber = room_number ? String(room_number).trim() : null;
+    const cleanHotelAddress = String(hotel_address).trim();
+    const cleanHotelPhone = hotel_phone ? String(hotel_phone).trim() : null;
+    const cleanBookingRef = booking_ref ? String(booking_ref).trim() : null;
+    const cleanNotes = notes ? String(notes).trim() : null;
+
+    // Prevent duplicate rows: if the employee already has an ACTIVE stay with the same
+    // hotel name, room number, and check-in date, update it in place instead of creating a duplicate.
+    const dupRes = await query(
+      `SELECT id FROM employee_hotel_stays
+        WHERE employee_id = $1
+          AND stay_status = 'ACTIVE'
+          AND LOWER(TRIM(COALESCE(hotel_name, ''))) = LOWER(TRIM($2))
+          AND LOWER(TRIM(COALESCE(room_number, ''))) = LOWER(TRIM(COALESCE($3, '')))
+          AND COALESCE(checkin_date::text, '') = COALESCE($4::text, '')
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [employeeId, cleanHotelName, cleanRoomNumber || '', cIn]
+    );
+
+    if (dupRes.rows && dupRes.rows.length > 0) {
+      const existingStayId = dupRes.rows[0].id;
+      const updatedExisting = await query(
+        `UPDATE employee_hotel_stays
+            SET hotel_address = $1,
+                hotel_phone = $2,
+                checkout_date = $3,
+                booking_ref = $4,
+                hotel_lat = $5,
+                hotel_lng = $6,
+                hotel_accuracy = $7,
+                gps_capture_timestamp = $8,
+                verification_status = $9,
+                verification_timestamp = $10,
+                verified_place_name = $11,
+                verified_address = $12,
+                distance_meters = $13,
+                place_id = $14,
+                verification_notes = $15,
+                is_manual_override = $16,
+                notes = $17,
+                updated_at = NOW()
+          WHERE id = $18
+          RETURNING *`,
+        [
+          cleanHotelAddress, cleanHotelPhone, cOut, cleanBookingRef,
+          parseFloat(hotel_lat), parseFloat(hotel_lng),
+          hotel_accuracy != null && !isNaN(hotel_accuracy) ? parseFloat(hotel_accuracy) : null,
+          gps_capture_timestamp ? new Date(gps_capture_timestamp).toISOString() : new Date().toISOString(),
+          verificationStatus, verificationTimestamp,
+          verifiedPlaceName, verifiedAddress, distanceMeters, placeId, verificationNotes,
+          isManualOverride, cleanNotes, existingStayId
+        ]
+      );
+      return res.json({
+        success: true,
+        stayId: existingStayId,
+        stay: attachStayType(updatedExisting.rows[0]),
+        updated: true,
+        message: 'Existing active hotel stay updated successfully.'
+      });
+    }
 
     // Mark previous active stays as completed
     await query(
@@ -2356,15 +2419,15 @@ router.post('/employee/hotel-stay', requireAuthenticatedEmployee, async (req, re
        )
        RETURNING *`,
       [
-        stayId, employerId, employeeId, String(hotel_name).trim(), room_number ? String(room_number).trim() : null,
-        String(hotel_address).trim(), hotel_phone ? String(hotel_phone).trim() : null,
-        cIn, cOut, booking_ref ? String(booking_ref).trim() : null,
+        stayId, employerId, employeeId, cleanHotelName, cleanRoomNumber,
+        cleanHotelAddress, cleanHotelPhone,
+        cIn, cOut, cleanBookingRef,
         parseFloat(hotel_lat), parseFloat(hotel_lng),
         hotel_accuracy != null && !isNaN(hotel_accuracy) ? parseFloat(hotel_accuracy) : null,
         gps_capture_timestamp ? new Date(gps_capture_timestamp).toISOString() : new Date().toISOString(),
         verificationStatus, verificationTimestamp,
         verifiedPlaceName, verifiedAddress, distanceMeters, placeId, verificationNotes,
-        isManualOverride, notes ? String(notes).trim() : null
+        isManualOverride, cleanNotes
       ]
     );
 
@@ -2412,6 +2475,38 @@ router.post('/employee/hotel-stay/checkout', requireAuthenticatedEmployee, async
   }
 });
 
+// Deduplicate repeated hotel stay rows (keeps ACTIVE / newest row per employee+hotel+room+dates)
+function dedupeHotelStays(rows) {
+  if (!Array.isArray(rows)) return [];
+  const bestByKey = new Map();
+  const norm = (v) => String(v == null ? '' : v).trim().toLowerCase();
+  const normDate = (v) => (v ? String(v).split('T')[0] : '');
+
+  for (const r of rows) {
+    const key = [
+      norm(r.employee_id),
+      norm(r.hotel_name),
+      norm(r.room_number),
+      normDate(r.checkin_date),
+      normDate(r.checkout_date)
+    ].join('|');
+
+    if (!bestByKey.has(key)) {
+      bestByKey.set(key, r);
+      continue;
+    }
+
+    const existing = bestByKey.get(key);
+    const curActive = String(r.stay_status || '').toUpperCase() === 'ACTIVE';
+    const prevActive = String(existing.stay_status || '').toUpperCase() === 'ACTIVE';
+    if (curActive && !prevActive) {
+      bestByKey.set(key, r);
+    }
+  }
+
+  return Array.from(bestByKey.values());
+}
+
 // ---------------------------------------------------------------------------
 // 8e. Admin: List All Employee Hotel & Home Stays
 // ---------------------------------------------------------------------------
@@ -2450,7 +2545,8 @@ router.get('/admin/hotel-stays', requireAuthenticatedAdmin, async (req, res) => 
 
     sql += ' ORDER BY s.created_at DESC';
     const result = await query(sql, params);
-    res.json({ success: true, stays: result.rows.map((r) => attachStayType(normalizeNameFields(r))) });
+    const uniqueStays = dedupeHotelStays(result.rows);
+    res.json({ success: true, stays: uniqueStays.map((r) => attachStayType(normalizeNameFields(r))) });
   } catch (err) {
     return handleApiError(res, req, err);
   }
@@ -5045,6 +5141,7 @@ router.getOrganizationHolidaysMap = getOrganizationHolidaysMap;
 router.generateAttendanceCsv = generateAttendanceCsv;
 router.computeDistanceKm = computeDistanceKm;
 router.sortAttendanceByDistance = sortAttendanceByDistance;
+router.dedupeHotelStays = dedupeHotelStays;
 router.generateIndividualTimesheetCsv = generateIndividualTimesheetCsv;
 
 // ---------------------------------------------------------------------------
@@ -5149,7 +5246,7 @@ router.get('/admin/hotel-stays/export.csv', requireAuthenticatedAdmin, async (re
 
     sql += ' ORDER BY s.created_at DESC';
     const result = await query(sql, params);
-    const csvData = csvService.generateHotelStaysCsv(result.rows);
+    const csvData = csvService.generateHotelStaysCsv(dedupeHotelStays(result.rows));
     const dateStr = csvService.todayDateStr();
     const isFiltered = employee_id || status || search;
     const filename = isFiltered
@@ -5453,7 +5550,7 @@ router.get('/admin/hotel-stays/export.pdf', requireAuthenticatedAdmin, async (re
     }
     sql += ' ORDER BY s.created_at DESC';
     const result = await query(sql, params);
-    const rows = result.rows.map((r) => attachStayType(normalizeNameFields(r)));
+    const rows = dedupeHotelStays(result.rows).map((r) => attachStayType(normalizeNameFields(r)));
 
     const pdfBuf = pdfService.buildTablePdf({
       title: 'Hotel & Home Stays Directory',
